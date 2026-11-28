@@ -439,7 +439,12 @@ conventions:
     Effect.gen(function* () {
       for (const login of ['dependabot[bot]', 'renovate[bot]', 'github-actions[bot]', 'resnovas-smartcloud[bot]']) {
         expect(
-          yield* findings(login, 'chore(deps): bump effect from 3.1.0 to 3.2.0', 'Bumps effect.', 'dependabot/npm/effect'),
+          yield* findings(
+            login,
+            'chore(deps): bump effect from 3.1.0 to 3.2.0',
+            'Bumps effect.',
+            'dependabot/npm/effect',
+          ),
         ).toStrictEqual([])
       }
     }),
