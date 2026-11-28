@@ -381,3 +381,67 @@ describe('house style through when and $not', () => {
     }),
   )
 })
+
+// The closing-reference rule exactly as Resnovas/.github smartcloud/house-base.yml
+// sets it (EVE-330): every pull request names the work item it closes, and only
+// the trusted bots are exempt, by author.
+describe('the house closing-reference rule', () => {
+  const houseRule = `version: 2
+conventions:
+  rules:
+    closing-reference:
+      on: [pullRequest]
+      message: 'Name the work item this pull request closes in its description, for example "Closes: EVE-123" or "Closes #123". See https://github.com/Resnovas/.github/blob/main/CONTRIBUTING.md#Description'
+      when:
+        requires: 1
+        condition:
+          - type: creatorMatches
+            condition: '/^(dependabot|renovate|github-actions|resnovas-smartcloud)\\[bot\\]$/i'
+          - type: linksIssue
+            condition: true
+`
+
+  const opened = (login: string, title: string, body: string | null, ref = 'feat/rule') => {
+    const base = pullRequest(title, body)
+    return { ...base, pull_request: { ...base.pull_request, user: { login }, head: { ref, sha: 'abc123' } } }
+  }
+
+  const findings = (login: string, title: string, body: string | null, ref?: string) =>
+    Effect.gen(function* () {
+      const { config } = yield* parseConfig(houseRule, 'house-base.yml')
+      const result = yield* run(config, 'pull_request', opened(login, title, body, ref))
+      return result.findings
+    })
+
+  it.effect('fails a pull request that names no work item, whoever opens it', () =>
+    Effect.gen(function* () {
+      for (const login of ['TGTGamer', 'jane', 'copilot-swe-agent[bot]', 'cursor[bot]', 'dependabot']) {
+        const result = yield* findings(login, 'feat(rule): add it', 'See EVE-330 for the background.')
+        expect(result.map((finding) => [finding.rule, finding.level])).toStrictEqual([
+          ['conventions.closing-reference', 'error'],
+        ])
+        expect(result[0]?.message).toContain('Closes: EVE-123')
+      }
+      expect(yield* findings('jane', 'feat(rule): add it', null)).toHaveLength(1)
+      expect(yield* findings('jane', 'feat(rule): add it', '```\nCloses: EVE-330\n```')).toHaveLength(1)
+    }),
+  )
+
+  it.effect('passes a pull request whose description closes a work item or an issue', () =>
+    Effect.gen(function* () {
+      for (const body of ['Closes: EVE-330', 'Fixes the rule.\n\nCloses #12', 'resolves Resnovas/smartcloud#7']) {
+        expect(yield* findings('jane', 'feat(rule): add it', body)).toStrictEqual([])
+      }
+    }),
+  )
+
+  it.effect('exempts the trusted bots by author, with no closing reference', () =>
+    Effect.gen(function* () {
+      for (const login of ['dependabot[bot]', 'renovate[bot]', 'github-actions[bot]', 'resnovas-smartcloud[bot]']) {
+        expect(
+          yield* findings(login, 'chore(deps): bump effect from 3.1.0 to 3.2.0', 'Bumps effect.', 'dependabot/npm/effect'),
+        ).toStrictEqual([])
+      }
+    }),
+  )
+})

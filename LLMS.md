@@ -1018,6 +1018,48 @@ export const example = Effect.gen(function* () {
 }).pipe(Effect.catchTag('MissingFacet', (error) => Effect.die(error)))
 ```
 
+### Requiring a closing reference, with bot authors exempt
+
+The house `closing-reference` convention: a pull request passes when its
+author is a trusted bot or `linksIssue` finds the work item it closes. The
+exemption reads the author's reserved `[bot]` login, never a label or the
+title, so a person cannot opt out by naming a branch like Dependabot does.
+
+```ts
+import { evaluate, type ConditionGroup, type Subject } from '@resnovas/conditions'
+import { Effect } from 'effect'
+
+const closingReference: ConditionGroup = {
+  requires: 1,
+  condition: [
+    { type: 'creatorMatches', condition: '/^(dependabot|renovate|github-actions|resnovas-smartcloud)\\[bot\\]$/i' },
+    { type: 'linksIssue', condition: true },
+  ],
+}
+
+const opened = (author: string, body: string): Subject => ({
+  kind: 'pullRequest',
+  number: 7,
+  title: 'chore(deps): bump effect',
+  body,
+  author,
+  open: true,
+  locked: false,
+  labels: [],
+  updatedAt: new Date(0),
+  draft: false,
+  headBranch: 'dependabot/npm/effect',
+})
+
+export const example = Effect.gen(function* () {
+  const human = yield* evaluate(closingReference, opened('jane', 'Bumps effect.'))
+  const linked = yield* evaluate(closingReference, opened('jane', 'Closes: EVE-330'))
+  const dependabot = yield* evaluate(closingReference, opened('dependabot[bot]', 'Bumps effect.'))
+  // false, true, true: only a closing reference or a trusted bot author passes.
+  return [human.passed, linked.passed, dependabot.passed]
+}).pipe(Effect.catchTag('MissingFacet', (error) => Effect.die(error)))
+```
+
 ---
 
 ## The GitHub service
