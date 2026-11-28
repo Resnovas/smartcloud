@@ -62,7 +62,7 @@ Each rule needs a `preset`, a `when`, or both. A rule with neither is rejected.
 
 ### A rule from conditions
 
-Any [condition](/conditions) works in `when`. This rule warns when a pull request does not link the issue it closes:
+Any [condition](/conditions) works in `when`. This rule warns when a pull request does not link the issue it closes, using [`linksIssue`](/conditions), which reads GitHub's closing keywords such as `Closes #<number>` or `Closes: SMC-55`:
 
 ```yaml
 conventions:
@@ -70,11 +70,11 @@ conventions:
     linked-issue:
       on: [pullRequest]
       level: warning
-      message: Link the issue this pull request closes, for example "Closes #123".
+      message: Link the issue this pull request closes, for example "Closes #<number>".
       when:
         condition:
-          - type: descriptionMatches
-            condition: "/(closes|fixes|resolves) #\\d+/i"
+          - type: linksIssue
+            condition: true
 ```
 
 ### A preset and conditions together
@@ -124,11 +124,11 @@ conventions:
     linked-issue:
       on: [pullRequest]
       level: warning
-      message: Link the issue this pull request closes, for example "Closes #123".
+      message: Link the issue this pull request closes, for example "Closes #<number>".
       when:
         condition:
-          - type: descriptionMatches
-            condition: "/(closes|fixes|resolves) #\\d+/i"
+          - type: linksIssue
+            condition: true
     # Issues labelled bug say how to reproduce: the rule passes when the
     # issue is not a bug, or when it has the section.
     bug-steps:
@@ -168,17 +168,18 @@ The check itself reads only the event, so it runs the same on a fork's pull requ
 
 ## In the house preset
 
-The [Resnovas house preset](/presets) sets five rules, all on pull requests. Trusted bots are exempt from all of them.
+The [Resnovas house preset](/presets) sets six rules, all on pull requests. Trusted bots (`dependabot[bot]`, `renovate[bot]`, `github-actions[bot]` and `resnovas-smartcloud[bot]`) are exempt from all of them, matched by the pull request's author.
 
-| Rule               | Level   | What it checks                                                                                              |
-| ------------------ | ------- | ----------------------------------------------------------------------------------------------------------- |
-| `title`            | error   | The title is a conventional commit. The house maintainer is exempt here, and checked by `title-maintainer`. |
-| `title-maintainer` | warning | The same check for the house maintainer, as a warning.                                                      |
-| `no-emoji`         | warning | No emoji in the title or description.                                                                       |
-| `no-long-dashes`   | warning | No em or en dashes in the title or description.                                                             |
-| `checklist-done`   | warning | No unticked checklist items (`- [ ]`) in the description.                                                   |
+| Rule                | Level   | What it checks                                                                                                                                                                                                         |
+| ------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `title`             | error   | The title is a conventional commit. The house maintainer is exempt here, and checked by `title-maintainer`.                                                                                                            |
+| `title-maintainer`  | warning | The same check for the house maintainer, as a warning.                                                                                                                                                                 |
+| `no-emoji`          | warning | No emoji in the title or description.                                                                                                                                                                                  |
+| `no-long-dashes`    | warning | No em or en dashes in the title or description.                                                                                                                                                                        |
+| `checklist-done`    | warning | No unticked checklist items (`- [ ]`) in the description.                                                                                                                                                              |
+| `closing-reference` | error   | The pull request names the work item it closes: [`linksIssue`](/conditions) finds a closing reference such as `Closes: EVE-<number>` or `Closes #<number>` in the description, or a Linear key in the branch or title. |
 
-A repository that extends the preset can add its own rules under new keys. It cannot change these five: a different value for any key they set fails the run (see [Add, never change](/presets#add-never-change)). It can add a key a rule leaves unset, such as `contexts` on `title`.
+A repository that extends the preset can add its own rules under new keys. It cannot change these six: a different value for any key they set fails the run (see [Add, never change](/presets#add-never-change)). It can add a key a rule leaves unset, such as `contexts` on `title`.
 
 ## Troubleshooting
 
