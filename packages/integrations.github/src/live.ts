@@ -350,6 +350,21 @@ interface Client {
   readonly remaining: () => number | undefined
 }
 
+// Octokit pagination replaces wrapped response data with the item array and
+// writes pagination metadata onto that array. Keep the raw envelope isolated
+// in both directions so every 304 can be normalized as a fresh response.
+const copyPage = (response: Response): Response => {
+  const data: unknown = response.data
+  if (
+    typeof data === 'object' &&
+    data !== null &&
+    !('url' in data) &&
+    ('total_count' in data || 'total_commits' in data)
+  )
+    return { ...response, data: structuredClone(data) }
+  return response
+}
+
 /**
  * Makes every `GET` a client repeats conditional, and notes the rate limit
  * each response reports.
@@ -382,14 +397,14 @@ const observedClient = (octokit: Octokit): Client => {
       const etag = response.headers.etag
       // A long-lived service starts over rather than grow without bound.
       if (seen.size >= CONDITIONAL_CAPACITY) seen.clear()
-      if (read && etag !== undefined) seen.set(url, { etag, response })
+      if (read && etag !== undefined) seen.set(url, { etag, response: copyPage(response) })
       return response
     } catch (error) {
       // A failed request carries its response, and so the rate limit, unless it never reached GitHub.
       const headers = (error as { readonly response?: Pick<Response, 'headers'> }).response?.headers
       note(headers)
       if (last === undefined || statusOf(error) !== 304) throw error
-      return { ...last.response, status: 304, headers: { ...last.response.headers, ...headers } }
+      return { ...copyPage(last.response), status: 304, headers: { ...last.response.headers, ...headers } }
     }
   })
   return { octokit, remaining: () => remaining }

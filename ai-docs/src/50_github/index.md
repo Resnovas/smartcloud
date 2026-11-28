@@ -126,7 +126,10 @@ Two layers of reuse keep a run within its rate limit:
 - **Conditional requests** (`observedClient` in `live.ts`): a repeated `GET`
   sends the last response's ETag as `If-None-Match`; GitHub does not count a
   `304 Not Modified` against the rate limit, and the stored response is
-  returned.
+  returned. Keep the raw pagination envelope isolated when storing and
+  replaying a response. Octokit replaces the envelope with the item array
+  and adds pagination metadata to that array. Each `304` must replay the
+  complete page, including when several unchanged looks are consecutive.
 
 ### Telemetry
 
