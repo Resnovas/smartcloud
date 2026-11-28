@@ -391,7 +391,7 @@ conventions:
   rules:
     closing-reference:
       on: [pullRequest]
-      message: 'Name the work item this pull request closes in its description, for example "Closes: EVE-123" or "Closes #123". See https://github.com/Resnovas/.github/blob/main/CONTRIBUTING.md#Description'
+      message: 'Name the work item this pull request closes in its description, for example "Closes: EVE-<number>" or "Closes #<number>". See https://github.com/Resnovas/.github/blob/main/CONTRIBUTING.md#Description'
       when:
         requires: 1
         condition:
@@ -420,7 +420,7 @@ conventions:
         expect(result.map((finding) => [finding.rule, finding.level])).toStrictEqual([
           ['conventions.closing-reference', 'error'],
         ])
-        expect(result[0]?.message).toContain('Closes: EVE-123')
+        expect(result[0]?.message).toContain('Closes: EVE-<number>')
       }
       expect(yield* findings('jane', 'feat(rule): add it', null)).toHaveLength(1)
       expect(yield* findings('jane', 'feat(rule): add it', '```\nCloses: EVE-330\n```')).toHaveLength(1)
