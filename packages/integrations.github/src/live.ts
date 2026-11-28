@@ -461,6 +461,7 @@ export const makeLiveGitHub = (options: LiveOptions): Effect.Effect<GitHubServic
     const { owner, repo } = options.coordinates
     const retry = options.retry ?? DEFAULT_RETRY
     const mergeablePoll = options.mergeablePoll ?? DEFAULT_MERGEABLE_POLL
+    const requests = yield* Effect.makeSemaphore(8)
 
     // The rate limit the latest response of a call reported, noted by the client's hook.
     type Quota = { remaining?: number }
@@ -488,9 +489,12 @@ export const makeLiveGitHub = (options: LiveOptions): Effect.Effect<GitHubServic
         () => quota.remaining ?? via.remaining(),
       )
     }
-    // An Octokit request, run inside the call's quota cell so the hook notes the rate limit it reports.
+    // Main and checks requests share a pool. Retry sleeps happen outside it.
+    // The quota cell tracks the rate limit the response reports.
     const request = <A>(quota: Quota, run: () => Promise<A>): Effect.Effect<A, RequestFailed> =>
-      Effect.tryPromise({ try: () => callQuota.run(quota, run), catch: (cause) => new RequestFailed({ cause }) })
+      Effect.tryPromise({ try: () => callQuota.run(quota, run), catch: (cause) => new RequestFailed({ cause }) }).pipe(
+        requests.withPermits(1),
+      )
     // A call that is one request, retried as a whole.
     const call = <A>(
       operation: string,

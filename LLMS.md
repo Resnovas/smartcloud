@@ -560,6 +560,14 @@ itself (for example `listClosedUnlocked`), and one event kind can mean several
 triggers, so check `envelope.event` (`lock` sweeps only on `schedule` and
 `workflow_dispatch`, not on `push`).
 
+The runner stages input reads once per run. The file paths can be projected
+from the changed-files response. Requested reviewer logins and counts share
+one read, before submitted reviews. A failed read is recorded against the
+facets that need it, leaving independent features runnable. After the shared
+read stage, the feature pool defaults to four workers and joins the outcomes
+in input order before reporting. The standalone `loadFacets` helper still
+returns a failed read immediately.
+
 The `required` feature accepts pull request envelopes and repository envelopes for `merge_group: checks_requested`. It aggregates checks on the decoded `headSha`, which is `merge_group.head_sha` for the queue, never the original pull request SHA. The optional `acceptsEvent` predicate filters unrelated repository events before the missing-check-run gate; those events must not start polling or fail for an absent job ID. Merge-group actions without `checkRunId` still fail closed when `checkRunRequired` is true. The existing `smartcloud-required` flag and `required` configuration control both paths.
 
 The regression in `tests/feature.required/src/feature.spec.ts` calls `runFeatures` with a real merge-group payload and opposite check outcomes on the merge-group and PR SHAs. It covers passed, failed, pending and missing checks, missing job ID, unrelated events and destroyed groups. `docs/verification.md` records commands and live-release acceptance; unit proof does not establish a deployed workflow or release.
@@ -623,7 +631,9 @@ however many templates the house adds:
 - The pull request check (`readWanted`) keeps its old budget or better: it
   lists the template directory, keeps the touched templates, and reads up to
   `ARCHIVE_COST` (2) of them one by one, or all of them from the archive when
-  there are more.
+  there are more. Discover touched paths with the changed-file list and both
+  trees in parallel, then read base and head contents in pairs in the
+  eight-read pool.
 - Nothing is configurable here; do not add an option for the fallback.
 
 ### Renamed labels: aliases in labelling
@@ -1134,6 +1144,10 @@ already have acted and a repeat would duplicate it. Handle the tags you
 expect with `Effect.catchTag`; a `NotFound` on an optional file is normal.
 
 ### Caching and ETags
+
+The live service shares eight request slots across its main and checks
+clients. A paginated call holds its slot through its pages. Rate-limit and
+outage backoff releases the slot before the next attempt.
 
 Two layers of reuse keep a run within its rate limit:
 

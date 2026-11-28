@@ -113,6 +113,10 @@ expect with `Effect.catchTag`; a `NotFound` on an optional file is normal.
 
 ### Caching and ETags
 
+The live service shares eight request slots across its main and checks
+clients. A paginated call holds its slot through its pages. Rate-limit and
+outage backoff releases the slot before the next attempt.
+
 Two layers of reuse keep a run within its rate limit:
 
 - **Request cache** (`cacheReads` in `cache.ts`): every read is an Effect

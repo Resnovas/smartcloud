@@ -164,6 +164,8 @@ Each is an error for contributors and a warning for maintainers and the owner (s
 
 Only the synced files the pull request touches are read: the files it lists as changed, and those the base has and its head lacks, since GitHub lists a renamed file by its new path alone. Pull requests in the source repository itself are not checked, since they legitimately change the templates.
 
+The changed-file list and the two trees are read together. After identifying the affected templates, smartcloud reads the base and head contents in pairs, with up to eight content reads in flight.
+
 Findings link to `GOVERNANCE.md#synced-files` under [`links.policyBase`](/configuration#links).
 
 ## What you will see on GitHub

@@ -218,11 +218,14 @@ const touchedBy = (
   envelope: PullRequestEnvelope,
 ) =>
   Effect.map(
-    Effect.all([
-      github.listFiles(envelope.subject.number),
-      pathsAt(github, { ...location, path: '' }),
-      pathsAt(github, { ...location, path: '', ref: envelope.headSha }),
-    ]),
+    Effect.all(
+      [
+        Effect.exit(github.listFiles(envelope.subject.number)),
+        Effect.exit(pathsAt(github, { ...location, path: '' })),
+        Effect.exit(pathsAt(github, { ...location, path: '', ref: envelope.headSha })),
+      ],
+      { concurrency: 3 },
+    ).pipe(Effect.flatMap(Effect.all)),
     ([files, base, head]) => {
       const changed = files.length >= FILE_LISTING_LIMIT ? undefined : new Set(files)
       return (path: string) =>
@@ -436,13 +439,21 @@ const runCheck = (config: SmartcloudConfig, sync: SyncConfig, envelope: PullRequ
     const files = yield* Effect.forEach(
       rendered,
       (file) =>
-        Effect.all({
-          path: Effect.succeed(file.path),
-          rendered: Effect.succeed(file.content),
-          base: readOptional(github, { ...location, path: file.path }),
-          head: readOptional(github, { ...location, path: file.path, ref: envelope.headSha }),
-        }),
-      { concurrency: CONCURRENCY },
+        Effect.all(
+          {
+            base: Effect.exit(readOptional(github, { ...location, path: file.path })),
+            head: Effect.exit(readOptional(github, { ...location, path: file.path, ref: envelope.headSha })),
+          },
+          { concurrency: 2 },
+        ).pipe(Effect.map((reads) => ({ file, ...reads }))),
+      // Each file uses two read slots. Keep the existing maximum of eight reads.
+      { concurrency: CONCURRENCY / 2 },
+    ).pipe(
+      Effect.flatMap((reads) =>
+        Effect.forEach(reads, ({ file, base, head }) =>
+          Effect.map(Effect.all({ base, head }), (sides) => ({ path: file.path, rendered: file.content, ...sides })),
+        ),
+      ),
     )
     // Contributors fail; a maintainer's own edit is a warning unless sync.maintainerLevel says otherwise.
     const level = levelFor(

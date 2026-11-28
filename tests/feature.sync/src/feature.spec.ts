@@ -15,7 +15,7 @@
  */
 
 import { describe, expect, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Duration, Effect, Fiber, TestClock } from 'effect'
 import type { SmartcloudConfig } from '@resnovas/config'
 import { decodeEvent, makeReport, Report, runFeatures } from '@resnovas/engine'
 import { DEFAULT_POLICY_BASE, parseSource, previewSync, syncFeature } from '@resnovas/feature.sync'
@@ -514,6 +514,29 @@ describe('synced files check', () => {
         'tools/run',
       ])
       expect(unarchived.state.calls.filter((call) => call === 'getFile')).toHaveLength(9)
+    }),
+  )
+
+  it.effect('overlaps independent discovery calls and each pair of content reads', () =>
+    Effect.gen(function* () {
+      const { service } = withHead()
+      const github = {
+        ...service,
+        listFiles: (number: number) => service.listFiles(number).pipe(Effect.delay('1 second')),
+        listDirectory: (location: Parameters<GitHubService['listDirectory']>[0]) =>
+          service.listDirectory(location).pipe(Effect.delay(location.path === '' ? '1 second' : '0 millis')),
+        getFile: (location: Parameters<GitHubService['getFile']>[0]) =>
+          service.getFile(location).pipe(Effect.delay(location.repo === 'example' ? '1 second' : '0 millis')),
+      }
+      const measured = yield* run(github, config(), 'pull_request', pullRequest).pipe(Effect.timed, Effect.fork)
+      yield* TestClock.adjust('5 seconds')
+      const [elapsed, result] = yield* Fiber.join(measured)
+      expect(Duration.toMillis(elapsed)).toBe(2000)
+      expect(result.findings.map((finding) => finding.path)).toStrictEqual([
+        '.github/dependabot.yml',
+        'LICENSE',
+        'tools/run',
+      ])
     }),
   )
 
