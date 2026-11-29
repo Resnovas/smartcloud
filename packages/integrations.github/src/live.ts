@@ -98,6 +98,18 @@ const currentSettings = (data: object): Record<string, boolean | string> => {
 export const CHECK_RUN_EXTERNAL_ID = 'smartcloud'
 
 /**
+ * The advisory check smartcloud can publish before aggregate checks finish.
+ *
+ * @example
+ * ```ts import.meta.vitest name="POLICY_FEEDBACK_CHECK"
+ * import { POLICY_FEEDBACK_CHECK } from '@resnovas/integrations.github'
+ *
+ * POLICY_FEEDBACK_CHECK // => 'smartcloud / policy feedback'
+ * ```
+ */
+export const POLICY_FEEDBACK_CHECK = 'smartcloud / policy feedback'
+
+/**
  * The identity the workflow token commits as, and the first guess at the
  * identity to sign a proposed commit off as.
  *
@@ -350,6 +362,21 @@ interface Client {
   readonly remaining: () => number | undefined
 }
 
+// Octokit pagination replaces wrapped response data with the item array and
+// writes pagination metadata onto that array. Keep the raw envelope isolated
+// in both directions so every 304 can be normalized as a fresh response.
+const copyPage = (response: Response): Response => {
+  const data: unknown = response.data
+  if (
+    typeof data === 'object' &&
+    data !== null &&
+    !('url' in data) &&
+    ('total_count' in data || 'total_commits' in data)
+  )
+    return { ...response, data: structuredClone(data) }
+  return response
+}
+
 /**
  * Makes every `GET` a client repeats conditional, and notes the rate limit
  * each response reports.
@@ -382,14 +409,14 @@ const observedClient = (octokit: Octokit): Client => {
       const etag = response.headers.etag
       // A long-lived service starts over rather than grow without bound.
       if (seen.size >= CONDITIONAL_CAPACITY) seen.clear()
-      if (read && etag !== undefined) seen.set(url, { etag, response })
+      if (read && etag !== undefined) seen.set(url, { etag, response: copyPage(response) })
       return response
     } catch (error) {
       // A failed request carries its response, and so the rate limit, unless it never reached GitHub.
       const headers = (error as { readonly response?: Pick<Response, 'headers'> }).response?.headers
       note(headers)
       if (last === undefined || statusOf(error) !== 304) throw error
-      return { ...last.response, status: 304, headers: { ...last.response.headers, ...headers } }
+      return { ...copyPage(last.response), status: 304, headers: { ...last.response.headers, ...headers } }
     }
   })
   return { octokit, remaining: () => remaining }
@@ -446,6 +473,7 @@ export const makeLiveGitHub = (options: LiveOptions): Effect.Effect<GitHubServic
     const { owner, repo } = options.coordinates
     const retry = options.retry ?? DEFAULT_RETRY
     const mergeablePoll = options.mergeablePoll ?? DEFAULT_MERGEABLE_POLL
+    const requests = yield* Effect.makeSemaphore(8)
 
     // The rate limit the latest response of a call reported, noted by the client's hook.
     type Quota = { remaining?: number }
@@ -473,9 +501,12 @@ export const makeLiveGitHub = (options: LiveOptions): Effect.Effect<GitHubServic
         () => quota.remaining ?? via.remaining(),
       )
     }
-    // An Octokit request, run inside the call's quota cell so the hook notes the rate limit it reports.
+    // Main and checks requests share a pool. Retry sleeps happen outside it.
+    // The quota cell tracks the rate limit the response reports.
     const request = <A>(quota: Quota, run: () => Promise<A>): Effect.Effect<A, RequestFailed> =>
-      Effect.tryPromise({ try: () => callQuota.run(quota, run), catch: (cause) => new RequestFailed({ cause }) })
+      Effect.tryPromise({ try: () => callQuota.run(quota, run), catch: (cause) => new RequestFailed({ cause }) }).pipe(
+        requests.withPermits(1),
+      )
     // A call that is one request, retried as a whole.
     const call = <A>(
       operation: string,

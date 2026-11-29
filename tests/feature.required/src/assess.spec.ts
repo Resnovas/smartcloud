@@ -16,7 +16,7 @@
 
 import { describe, expect, it } from '@effect/vitest'
 import { assessChecks, latestChecks, OWN_CHECK_PREFIX } from '@resnovas/feature.required'
-import { CHECK_RUN_EXTERNAL_ID, type CommitCheck } from '@resnovas/integrations.github'
+import { CHECK_RUN_EXTERNAL_ID, POLICY_FEEDBACK_CHECK, type CommitCheck } from '@resnovas/integrations.github'
 
 const actions = 'github-actions'
 
@@ -129,6 +129,26 @@ describe('assessChecks: stale, overlapping and foreign runs', () => {
       { checkRunId: 20, ignore: [] },
     )
     expect(assessment.counted.map((check) => check.id)).toStrictEqual([25])
+  })
+
+  it('does not let its early feedback obscure an independent check with the same name', () => {
+    const assessment = assessChecks(
+      [
+        { name: 'smartcloud', source: 'checkRun', id: 1, app: actions, state: 'pending', detail: 'in_progress' },
+        { name: POLICY_FEEDBACK_CHECK, source: 'checkRun', id: 2, app: actions, state: 'failure', detail: 'failure' },
+        {
+          name: POLICY_FEEDBACK_CHECK,
+          source: 'checkRun',
+          id: 3,
+          app: actions,
+          externalId: CHECK_RUN_EXTERNAL_ID,
+          state: 'success',
+          detail: 'success',
+        },
+      ],
+      { checkRunId: 1, ignore: [] },
+    )
+    expect(assessment.failed.map((check) => check.id)).toStrictEqual([2])
   })
 
   it('counts a smartcloud-named run that another app published, or that is marked otherwise', () => {

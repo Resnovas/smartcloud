@@ -109,7 +109,7 @@ A sync reads the templates and the repository's current files from one download 
 
 An archive over 64 MB (compressed) is not read. Where an archive cannot be read, because it is over that size, the token cannot see it, or GitHub cannot serve it, that side is read the old way instead: its tree is listed and each synced file fetched on its own, and the run's log carries a warning, `sync: could not read the templates as one archive`, or `the repository`, with the reason. The result is the same either way, only the request count differs. There is no option for this: the fallback is automatic.
 
-The [edit check](#the-edit-check) reads only the templates a pull request touches, so it lists the template directory first and then fetches up to two touched templates one by one, or every touched template from one archive when there are more, whichever costs fewer requests.
+The [edit check](#the-edit-check) reads only the templates a pull request touches, so it reads the template listing alongside path discovery and then fetches up to two touched templates one by one, or every touched template from one archive when there are more, whichever costs fewer requests.
 
 ### Managed blocks
 
@@ -163,6 +163,8 @@ On pull request events, unless `check` is `false`, smartcloud flags edits to syn
 Each is an error for contributors and a warning for maintainers and the owner (see `maintainerLevel`). Change synced content in the source repository instead; a conflicting local rule is fixed in the repository itself. A conflict already on the default branch is left to the sync's warning, so it does not fail unrelated pull requests or the sync's own. Bringing a file in line with the latest templates is always allowed.
 
 Only the synced files the pull request touches are read: the files it lists as changed, and those the base has and its head lacks, since GitHub lists a renamed file by its new path alone. Pull requests in the source repository itself are not checked, since they legitimately change the templates.
+
+The changed-file list, both trees and the template directory are read together. After identifying the affected templates, smartcloud reads the base and head contents in pairs, with up to eight content reads in flight.
 
 Findings link to `GOVERNANCE.md#synced-files` under [`links.policyBase`](/configuration#links).
 

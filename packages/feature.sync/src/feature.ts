@@ -186,9 +186,8 @@ const ARCHIVE_COST = 2
 // listing says which those are; up to as many as the archive would cost are
 // read one by one, more come from the archive, so a check never costs more
 // requests than it did before archives.
-const readWanted = (github: GitHubService, source: ExtendsRef, wanted: (entry: DirectoryEntry) => boolean) =>
+const readWanted = (github: GitHubService, source: ExtendsRef, entries: ReadonlyArray<DirectoryEntry>) =>
   Effect.gen(function* () {
-    const entries = (yield* github.listDirectory(source)).filter(wanted)
     if (entries.length <= ARCHIVE_COST) return yield* readEach(github, source, entries)
     const paths = new Set(entries.map((entry) => entry.path))
     return yield* readArchived(github, source, (entry) => paths.has(entry.path)).pipe(
@@ -218,11 +217,14 @@ const touchedBy = (
   envelope: PullRequestEnvelope,
 ) =>
   Effect.map(
-    Effect.all([
-      github.listFiles(envelope.subject.number),
-      pathsAt(github, { ...location, path: '' }),
-      pathsAt(github, { ...location, path: '', ref: envelope.headSha }),
-    ]),
+    Effect.all(
+      [
+        Effect.exit(github.listFiles(envelope.subject.number)),
+        Effect.exit(pathsAt(github, { ...location, path: '' })),
+        Effect.exit(pathsAt(github, { ...location, path: '', ref: envelope.headSha })),
+      ],
+      { concurrency: 3 },
+    ).pipe(Effect.flatMap(Effect.all)),
     ([files, base, head]) => {
       const changed = files.length >= FILE_LISTING_LIMIT ? undefined : new Set(files)
       return (path: string) =>
@@ -430,19 +432,34 @@ const runCheck = (config: SmartcloudConfig, sync: SyncConfig, envelope: PullRequ
     // A synced file the pull request leaves alone reads the same at its head
     // as on the base, which never makes a finding, so only the files it may
     // touch are read: two reads each, rather than two for every template.
-    const touched = yield* touchedBy(github, location, envelope)
-    const templates = yield* readWanted(github, source, (entry) => !exclude.includes(entry.path) && touched(entry.path))
+    const [touched, listed] = yield* Effect.all(
+      [Effect.exit(touchedBy(github, location, envelope)), Effect.exit(github.listDirectory(source))],
+      { concurrency: 2 },
+    ).pipe(Effect.flatMap(Effect.all))
+    const templates = yield* readWanted(
+      github,
+      source,
+      listed.filter(({ path }) => !exclude.includes(path) && touched(path)),
+    )
     const rendered = yield* renderAll(templates, valuesFor(sync, repository))
     const files = yield* Effect.forEach(
       rendered,
       (file) =>
-        Effect.all({
-          path: Effect.succeed(file.path),
-          rendered: Effect.succeed(file.content),
-          base: readOptional(github, { ...location, path: file.path }),
-          head: readOptional(github, { ...location, path: file.path, ref: envelope.headSha }),
-        }),
-      { concurrency: CONCURRENCY },
+        Effect.all(
+          {
+            base: Effect.exit(readOptional(github, { ...location, path: file.path })),
+            head: Effect.exit(readOptional(github, { ...location, path: file.path, ref: envelope.headSha })),
+          },
+          { concurrency: 2 },
+        ).pipe(Effect.map((reads) => ({ file, ...reads }))),
+      // Each file uses two read slots. Keep the existing maximum of eight reads.
+      { concurrency: CONCURRENCY / 2 },
+    ).pipe(
+      Effect.flatMap((reads) =>
+        Effect.forEach(reads, ({ file, base, head }) =>
+          Effect.map(Effect.all({ base, head }), (sides) => ({ path: file.path, rendered: file.content, ...sides })),
+        ),
+      ),
     )
     // Contributors fail; a maintainer's own edit is a warning unless sync.maintainerLevel says otherwise.
     const level = levelFor(

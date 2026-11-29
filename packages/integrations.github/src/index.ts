@@ -58,7 +58,14 @@ export type {
   RepositoryRequest,
 } from './service.js'
 export { DEFAULT_ARCHIVE_LIMIT } from './archive.js'
-export { CHECK_RUN_EXTERNAL_ID, DEFAULT_COMMITTER, GitHubLive, makeLiveGitHub, signOff } from './live.js'
+export {
+  CHECK_RUN_EXTERNAL_ID,
+  POLICY_FEEDBACK_CHECK,
+  DEFAULT_COMMITTER,
+  GitHubLive,
+  makeLiveGitHub,
+  signOff,
+} from './live.js'
 export type { LiveOptions } from './live.js'
 export { DryRun, DryRunLog, dryRunGitHub } from './dry-run.js'
 export { Restricted, restrictedGitHub, SkippedWrites } from './restricted.js'

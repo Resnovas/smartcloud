@@ -16,14 +16,14 @@
 
 import { FetchHttpClient } from '@effect/platform'
 import { runFeatures, type RunResult } from '@resnovas/engine'
-import { DryRun, DryRunLog, GitHub, type RecordedWrite } from '@resnovas/integrations.github'
+import { DryRun, DryRunLog, GitHub, POLICY_FEEDBACK_CHECK, type RecordedWrite } from '@resnovas/integrations.github'
 import { reportError, track } from '@resnovas/integrations.posthog'
 import { notify, type Delivery, type Notified } from '@resnovas/notifications'
-import { publishReport, type Published } from '@resnovas/reporting'
-import { Data, Effect, Either, Option, Schema } from 'effect'
+import { conclusionOf, publishReport, summaryMarkdown, type Published } from '@resnovas/reporting'
+import { Data, Effect, Either, Fiber, Option, Schema } from 'effect'
 import { configFindings, type ConfigLocation, loadConfig, readLocalConfig } from './config.js'
 import { selectFeatures } from './features.js'
-import { turnedOffFeatures } from './flags.js'
+import { featureEnabled, turnedOffFeatures } from './flags.js'
 import { recordRun } from './analytics.js'
 import { targetRepository, type Connect } from './github.js'
 import { accessFindings, FULL_ACCESS, restrictedFeatures, skippablePreset, type Access } from './access.js'
@@ -112,10 +112,58 @@ export const runEvent = (options: {
     const run = Effect.gen(function* () {
       const resolved = yield* loadConfig(options.config, { skipUnreadable: skippablePreset(access, repository) })
       const features = yield* selectFeatures(options.features)
+      const policyFlag =
+        options.checkRunRequired === true &&
+        options.checkRunId !== undefined &&
+        options.features === undefined &&
+        resolved.config.required !== undefined &&
+        (options.event.name === 'pull_request' || options.event.name === 'merge_group')
+          ? yield* Effect.fork(featureEnabled(repository, 'smartcloud-policy-feedback'))
+          : undefined
       const turnedOff = new Map([
         ...(yield* turnedOffFeatures(repository, features)),
         ...restrictedFeatures(access, options.event.name),
       ])
+      const withConfig = (featureRun: RunResult): RunResult => ({
+        ...featureRun,
+        findings: [
+          ...accessFindings(access, resolved.skipped ?? []),
+          ...configFindings(resolved.ignored ?? [], resolved.loosened ?? []),
+          ...featureRun.findings,
+        ],
+        ...(resolved.skipped === undefined ? {} : { configSkipped: resolved.skipped }),
+      })
+      const feedback = (policyRun: RunResult) =>
+        Effect.gen(function* () {
+          const envelope = policyRun.envelope
+          if (envelope.kind !== 'pullRequest' && envelope.kind !== 'repository') return
+          if (envelope.headSha === undefined || policyFlag === undefined || !(yield* Fiber.join(policyFlag))) return
+          const policy = withConfig(policyRun)
+          const findings = conclusionOf(policy.findings)
+          const conclusion =
+            policy.failed.length > 0
+              ? 'failure'
+              : findings === 'success' && (policy.configSkipped?.length ?? 0) > 0
+                ? 'neutral'
+                : findings
+          yield* github
+            .createCheckRun({
+              name: POLICY_FEEDBACK_CHECK,
+              headSha: envelope.headSha,
+              status: 'completed',
+              conclusion,
+              title: 'Smartcloud policy feedback',
+              summary:
+                'Policy evaluation finished. The aggregate gate is reported separately.\n\n' + summaryMarkdown(policy),
+            })
+            .pipe(
+              Effect.catchAll((error) =>
+                Effect.logWarning('Could not publish early policy feedback').pipe(
+                  Effect.annotateLogs({ error: error._tag }),
+                ),
+              ),
+            )
+        })
       const featureRun = yield* runFeatures({
         config: resolved.config,
         event: options.event.name,
@@ -124,16 +172,9 @@ export const runEvent = (options: {
         turnedOff,
         checkRunId: options.checkRunId,
         checkRunRequired: options.checkRunRequired,
+        onPolicyComplete: policyFlag === undefined ? undefined : feedback,
       })
-      const result: RunResult = {
-        ...featureRun,
-        findings: [
-          ...accessFindings(access, resolved.skipped ?? []),
-          ...configFindings(resolved.ignored ?? [], resolved.loosened ?? []),
-          ...featureRun.findings,
-        ],
-        ...(resolved.skipped === undefined ? {} : { configSkipped: resolved.skipped }),
-      }
+      const result = withConfig(featureRun)
       for (const failure of result.failed)
         yield* reportError(repository, new FeatureFailed({ feature: failure.feature, reason: failure.message }))
       yield* recordRun(result, options.event.name)

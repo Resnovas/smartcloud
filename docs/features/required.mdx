@@ -156,6 +156,8 @@ Because smartcloud's own checks are left out, the [freeze](/features/freeze) fea
 
 The feature looks at the checks every 15 seconds. While nothing changes between looks, it waits twice as long before the next, up to a minute; any change starts the waits over at 15 seconds. The last look is always at the deadline.
 
+Smartcloud sends conditional requests when it polls. When GitHub says a page has not changed, Smartcloud assesses the full page saved from the earlier response. An unchanged page can confirm that all its checks are still passing.
+
 - As soon as one check fails, the aggregate fails, with one error (`required.failed`) per failed check, linking to it.
 - When nothing is pending, it looks once more, so a workflow queued a moment after the rest is not missed. Two looks in a row with the same checks, all passed, pass the aggregate with a notice (`required.passed`), such as `All 7 other check(s) on this commit passed.`
 - An `expect` pattern no check matches yet keeps it waiting; one still missing after `timeout` minutes fails it (`required.missing`).
@@ -217,6 +219,9 @@ If the section arrives before the workflow change, the action reports `required.
 ## Troubleshooting
 
 <AccordionGroup>
+  <Accordion title="The smartcloud job is slow but eventually passes">
+    Compare the finish times of the checks on the same commit. Smartcloud waits for every counted check, including checks from workflows outside the smartcloud run. After the last one passes, allow for the next poll and the confirmation poll.
+  </Accordion>
   <Accordion title="required.check-run-missing: the workflow does not pass checkRunId">
     Add `checkRunId: ${{ job.check_run_id }}` to the smartcloud step's `with`, as in [Turn it on](#turn-it-on).
   </Accordion>
