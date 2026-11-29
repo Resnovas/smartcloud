@@ -25,6 +25,13 @@ sync:
   # smartcloud is a library: the synced documents say so.
   values:
     PROJECT_TYPE: library
+    # Resume major version updates after the migration is planned in SMARTCLOUD-3.
+    DEPENDABOT_NPM_IGNORE: >-
+      [
+      {"dependency-name":"effect","update-types":["version-update:semver-major"]},
+      {"dependency-name":"@effect/platform*","update-types":["version-update:semver-major"]},
+      {"dependency-name":"dfx","update-types":["version-update:semver-major"]}
+      ]
 
 # smartcloud publishes the action and the @resnovas/smartcloud package.
 settings:
