@@ -97,7 +97,16 @@ const currentSettings = (data: object): Record<string, boolean | string> => {
  */
 export const CHECK_RUN_EXTERNAL_ID = 'smartcloud'
 
-/** The advisory check smartcloud can publish before aggregate checks finish. */
+/**
+ * The advisory check smartcloud can publish before aggregate checks finish.
+ *
+ * @example
+ * ```ts import.meta.vitest name="POLICY_FEEDBACK_CHECK"
+ * import { POLICY_FEEDBACK_CHECK } from '@resnovas/integrations.github'
+ *
+ * POLICY_FEEDBACK_CHECK // => 'smartcloud / policy feedback'
+ * ```
+ */
 export const POLICY_FEEDBACK_CHECK = 'smartcloud / policy feedback'
 
 /**
