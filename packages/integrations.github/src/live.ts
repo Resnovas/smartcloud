@@ -97,6 +97,9 @@ const currentSettings = (data: object): Record<string, boolean | string> => {
  */
 export const CHECK_RUN_EXTERNAL_ID = 'smartcloud'
 
+/** The advisory check smartcloud can publish before aggregate checks finish. */
+export const POLICY_FEEDBACK_CHECK = 'smartcloud / policy feedback'
+
 /**
  * The identity the workflow token commits as, and the first guess at the
  * identity to sign a proposed commit off as.

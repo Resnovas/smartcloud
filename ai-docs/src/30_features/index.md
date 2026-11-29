@@ -34,6 +34,15 @@ read stage, the feature pool defaults to four workers and joins the outcomes
 in input order before reporting. The standalone `loadFacets` helper still
 returns a failed read immediately.
 
+On a full action run with an applicable aggregate, `runFeatures` can signal
+ordinary policy completion to an observer outside its worker pool. The
+runtime uses it to publish the advisory `smartcloud / policy feedback` check.
+The rollout flag `smartcloud-policy-feedback` defaults to enabled. Its
+lookup and advisory publish do not alter the aggregate's schedule, final
+report comment or notification inputs. The aggregate discards its own
+marked advisory runs before deduplication so a same-named independent check
+still counts.
+
 The `required` feature accepts pull request envelopes and repository envelopes for `merge_group: checks_requested`. It aggregates checks on the decoded `headSha`, which is `merge_group.head_sha` for the queue, never the original pull request SHA. The optional `acceptsEvent` predicate filters unrelated repository events before the missing-check-run gate; those events must not start polling or fail for an absent job ID. Merge-group actions without `checkRunId` still fail closed when `checkRunRequired` is true. The existing `smartcloud-required` flag and `required` configuration control both paths.
 
 The regression in `tests/feature.required/src/feature.spec.ts` calls `runFeatures` with a real merge-group payload and opposite check outcomes on the merge-group and PR SHAs. It covers passed, failed, pending and missing checks, missing job ID, unrelated events and destroyed groups. `docs/verification.md` records commands and live-release acceptance; unit proof does not establish a deployed workflow or release.
@@ -95,7 +104,7 @@ however many templates the house adds:
   would fail the same way. Both paths give the same templates, files and plan,
   which `previewSync`'s tests check.
 - The pull request check (`readWanted`) keeps its old budget or better: it
-  lists the template directory, keeps the touched templates, and reads up to
+  lists the template directory alongside touched-path discovery, keeps the touched templates, and reads up to
   `ARCHIVE_COST` (2) of them one by one, or all of them from the archive when
   there are more. Discover touched paths with the changed-file list and both
   trees in parallel, then read base and head contents in pairs in the

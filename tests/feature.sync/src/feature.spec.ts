@@ -480,8 +480,8 @@ describe('synced files check', () => {
       yield* run(three.service, config(), 'pull_request', pullRequest)
       const reads = (calls: ReadonlyArray<string>) => calls.filter((call) => call !== 'getRepository')
       expect(reads(three.state.calls)).toStrictEqual([
-        'listFiles',
         'listDirectory',
+        'listFiles',
         'listDirectory',
         'listDirectory',
         'resolveRef',
@@ -494,8 +494,8 @@ describe('synced files check', () => {
       one.state.files.set(repo('tools/run', 'head-sha'), '#!/bin/sh\n')
       yield* run(one.service, config(), 'pull_request', pullRequest)
       expect(reads(one.state.calls)).toStrictEqual([
-        'listFiles',
         'listDirectory',
+        'listFiles',
         'listDirectory',
         'listDirectory',
         'getFile',
@@ -524,7 +524,7 @@ describe('synced files check', () => {
         ...service,
         listFiles: (number: number) => service.listFiles(number).pipe(Effect.delay('1 second')),
         listDirectory: (location: Parameters<GitHubService['listDirectory']>[0]) =>
-          service.listDirectory(location).pipe(Effect.delay(location.path === '' ? '1 second' : '0 millis')),
+          service.listDirectory(location).pipe(Effect.delay('1 second')),
         getFile: (location: Parameters<GitHubService['getFile']>[0]) =>
           service.getFile(location).pipe(Effect.delay(location.repo === 'example' ? '1 second' : '0 millis')),
       }

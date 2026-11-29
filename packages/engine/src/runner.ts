@@ -17,7 +17,20 @@
 import type { Facet, Subject } from '@resnovas/conditions'
 import type { SmartcloudConfig } from '@resnovas/config'
 import { GitHub, type GitHubError, type GitHubService, PrivilegedGitHub } from '@resnovas/integrations.github'
-import { Cause, type Context, Duration, Effect, Exit, LogLevel, Metric, MetricBoundaries, Option } from 'effect'
+import {
+  Cause,
+  type Context,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  LogLevel,
+  Metric,
+  MetricBoundaries,
+  Option,
+  Ref,
+} from 'effect'
 import {
   type CommentEnvelope,
   decodeEvent,
@@ -308,6 +321,8 @@ export const runFeatures = (options: {
    * being skipped, as in a CLI dry run.
    */
   readonly checkRunRequired?: boolean | undefined
+  /** Observes policy outcomes once while an aggregate is running. It cannot decide the aggregate result. */
+  readonly onPolicyComplete?: ((result: RunResult) => Effect.Effect<void, never, GitHub>) | undefined
 }): Effect.Effect<RunResult, EventDecodeError, GitHub> =>
   Effect.gen(function* () {
     const envelope = yield* decodeEvent(options.event, options.payload)
@@ -382,6 +397,42 @@ export const runFeatures = (options: {
       ...(options.checkRunId === undefined ? {} : { checkRunId: options.checkRunId }),
     }
 
+    const policy = options.onPolicyComplete
+    const policyFeatures = applicable.filter((feature) => feature.needsCheckRun !== true)
+    const policyNames = new Set(policyFeatures.map(({ name }) => name))
+    const progress =
+      policy === undefined || policyNames.size === 0 || !applicable.some((feature) => feature.needsCheckRun === true)
+        ? undefined
+        : yield* Effect.all({
+            outcomes: Ref.make<ReadonlyArray<Outcome>>([]),
+            ready: Deferred.make<ReadonlyArray<Outcome>>(),
+          })
+    const describe = (outcomes: ReadonlyArray<Outcome>) => ({
+      ran: outcomes.filter(({ failure }) => failure === undefined).map(({ feature }) => feature),
+      failed: outcomes.flatMap(({ feature, failure }) =>
+        failure === undefined ? [] : [{ feature, message: failure }],
+      ),
+      durations: Object.fromEntries(outcomes.map(({ feature, duration }) => [feature, duration])),
+    })
+    // The observer uses no feature worker and cannot move the aggregate's first look.
+    const observer =
+      policy === undefined || progress === undefined
+        ? undefined
+        : yield* Effect.fork(
+            Effect.gen(function* () {
+              const outcomes = yield* progress.ready
+              const snapshot = yield* report.snapshot
+              yield* policy({
+                envelope,
+                skipped: [],
+                ...describe(outcomes),
+                findings: snapshot.findings.filter(({ feature }) => policyNames.has(feature)),
+                changes: snapshot.changes.filter(({ feature }) => policyNames.has(feature)),
+                facts: snapshot.facts.filter(({ feature }) => policyNames.has(feature)),
+              })
+            }),
+          )
+
     const outcomes = yield* Effect.forEach(
       applicable,
       (feature) => {
@@ -402,18 +453,23 @@ export const runFeatures = (options: {
                   : Effect.succeed({ feature: feature.name, failure: Cause.pretty(cause) }),
               ),
             )
-        return instrument(feature, envelope.kind, report, attempt)
+        const observed = instrument(feature, envelope.kind, report, attempt)
+        if (progress === undefined || feature.needsCheckRun === true) return observed
+        return observed.pipe(
+          Effect.tap((outcome) =>
+            Ref.updateAndGet(progress.outcomes, (existing) => [...existing, outcome]).pipe(
+              Effect.flatMap((completed) =>
+                completed.length === policyFeatures.length ? Deferred.succeed(progress.ready, completed) : Effect.void,
+              ),
+            ),
+          ),
+        )
       },
       { concurrency: options.concurrency ?? 4 },
     )
-    const ran: Array<string> = []
-    const failed: Array<{ feature: string; message: string }> = []
-    const durations: Record<string, number> = {}
-    for (const outcome of outcomes) {
-      durations[outcome.feature] = outcome.duration
-      if (outcome.failure === undefined) ran.push(outcome.feature)
-      else failed.push({ feature: outcome.feature, message: outcome.failure })
-    }
+    // The advisory write cannot delay the final report when the gate is done.
+    if (observer !== undefined) yield* Fiber.interrupt(observer)
+    const { ran, failed, durations } = describe(outcomes)
     const snapshot = yield* report.snapshot
     const counts = {
       ran: ran.length,

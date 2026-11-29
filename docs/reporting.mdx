@@ -3,6 +3,10 @@ title: 'Reporting'
 description: 'Where findings and changes appear: check runs, one comment, the job summary and annotations.'
 ---
 
+When an action run evaluates policy and waits for the aggregate gate, look for the **smartcloud / policy feedback** check on the commit. It appears once the policy features finish and covers their findings and configuration warnings. Keep requiring the existing aggregate job to merge. The final report, annotations and merge decision still include the external checks.
+
+The `smartcloud-policy-feedback` feature flag defaults to enabled. A run without permission to write checks still produces its final action summary. The advisory check is excluded from the aggregate and should stay out of `required.expect` and branch rulesets.
+
 Every feature records two things while it runs:
 
 - **Findings**: a broken rule, a warning or a notice, each with a rule id, a message and, where there is one, a link to the policy it comes from.

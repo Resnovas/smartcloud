@@ -26,7 +26,7 @@ import { Effect } from 'effect'
  * This map is the only place a flag default lives. A default applies when
  * telemetry is off, PostHog is unreachable or the flag does not exist, so
  * opting out of telemetry never changes what smartcloud does. Each flag is
- * named `smartcloud-<feature>` and turns that whole feature on or off.
+ * named `smartcloud-<feature>`. The policy feedback flag controls advisory publishing.
  *
  * @example
  * ```ts import.meta.vitest name="FEATURE_FLAGS"
@@ -45,6 +45,7 @@ export const FEATURE_FLAGS = {
   'smartcloud-settings': true,
   'smartcloud-sync': true,
   'smartcloud-required': true,
+  'smartcloud-policy-feedback': true,
   'smartcloud-freeze': true,
   'smartcloud-branches': true,
   'smartcloud-codeowners': true,

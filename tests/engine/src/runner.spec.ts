@@ -127,6 +127,47 @@ describe('runFeatures', () => {
     }).pipe(Effect.provide(GitHubMemory())),
   )
 
+  it.effect('observes policy completion once without shortening the aggregate wait', () =>
+    Effect.gen(function* () {
+      const previews: Array<ReadonlyArray<string>> = []
+      const gate = feature('aggregate', {
+        needsCheckRun: true,
+        run: () => Effect.sleep('15 seconds'),
+      })
+      const fiber = yield* runFeatures({
+        config,
+        event: 'pull_request',
+        payload: pullRequestPayload,
+        checkRunId: 1,
+        features: [feature('policy'), gate],
+        onPolicyComplete: (result) => Effect.sync(() => void previews.push(result.ran)),
+      }).pipe(Effect.fork)
+      yield* TestClock.adjust('1 second')
+      expect(previews).toStrictEqual([['policy']])
+      expect(Option.isNone(yield* Fiber.poll(fiber))).toBe(true)
+      yield* TestClock.adjust('14 seconds')
+      expect((yield* Fiber.join(fiber)).ran).toStrictEqual(['policy', 'aggregate'])
+      expect(previews).toHaveLength(1)
+    }).pipe(Effect.provide(GitHubMemory())),
+  )
+
+  it.effect('finishes the run even if the advisory publisher stalls', () =>
+    Effect.gen(function* () {
+      const gate = feature('aggregate', { needsCheckRun: true, run: () => Effect.sleep('15 seconds') })
+      const fiber = yield* runFeatures({
+        config,
+        event: 'pull_request',
+        payload: pullRequestPayload,
+        checkRunId: 1,
+        features: [feature('policy'), gate],
+        onPolicyComplete: () => Effect.never,
+      }).pipe(Effect.fork)
+      yield* TestClock.adjust('15 seconds')
+      expect(Option.isSome(yield* Fiber.poll(fiber))).toBe(true)
+      expect((yield* Fiber.join(fiber)).ran).toStrictEqual(['policy', 'aggregate'])
+    }).pipe(Effect.provide(GitHubMemory())),
+  )
+
   it.effect('a facet GitHub cannot serve fails only the features that need it', () =>
     Effect.gen(function* () {
       const { service } = memory()

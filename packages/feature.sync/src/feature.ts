@@ -186,9 +186,8 @@ const ARCHIVE_COST = 2
 // listing says which those are; up to as many as the archive would cost are
 // read one by one, more come from the archive, so a check never costs more
 // requests than it did before archives.
-const readWanted = (github: GitHubService, source: ExtendsRef, wanted: (entry: DirectoryEntry) => boolean) =>
+const readWanted = (github: GitHubService, source: ExtendsRef, entries: ReadonlyArray<DirectoryEntry>) =>
   Effect.gen(function* () {
-    const entries = (yield* github.listDirectory(source)).filter(wanted)
     if (entries.length <= ARCHIVE_COST) return yield* readEach(github, source, entries)
     const paths = new Set(entries.map((entry) => entry.path))
     return yield* readArchived(github, source, (entry) => paths.has(entry.path)).pipe(
@@ -433,8 +432,15 @@ const runCheck = (config: SmartcloudConfig, sync: SyncConfig, envelope: PullRequ
     // A synced file the pull request leaves alone reads the same at its head
     // as on the base, which never makes a finding, so only the files it may
     // touch are read: two reads each, rather than two for every template.
-    const touched = yield* touchedBy(github, location, envelope)
-    const templates = yield* readWanted(github, source, (entry) => !exclude.includes(entry.path) && touched(entry.path))
+    const [touched, listed] = yield* Effect.all(
+      [Effect.exit(touchedBy(github, location, envelope)), Effect.exit(github.listDirectory(source))],
+      { concurrency: 2 },
+    ).pipe(Effect.flatMap(Effect.all))
+    const templates = yield* readWanted(
+      github,
+      source,
+      listed.filter(({ path }) => !exclude.includes(path) && touched(path)),
+    )
     const rendered = yield* renderAll(templates, valuesFor(sync, repository))
     const files = yield* Effect.forEach(
       rendered,
