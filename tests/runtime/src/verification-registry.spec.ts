@@ -59,7 +59,7 @@ describe('verification registry', () => {
     for (const row of workflows) {
       const file = row[0] ?? ''
       const source = readFileSync(join(root, '.github/workflows', file), 'utf8')
-      const on = source.split('\non:\n')[1]?.split('\npermissions:')[0] ?? ''
+      const on = source.split(/^on:[ \t]*(?:#.*)?$/m)[1]?.split('\npermissions:')[0] ?? ''
       const events = [...on.matchAll(/^ {2}([a-z_]+):/gm)].map((match) => match[1]).sort()
       expect(row[1]?.split(', ').sort(), `${file}: document actual on events`).toEqual(events)
       expect(row[2]?.length, `${file}: give the local verification command`).toBeGreaterThan(10)

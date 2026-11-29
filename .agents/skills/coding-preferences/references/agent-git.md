@@ -14,7 +14,7 @@ Preferences and rationale only.
 
 **Agent worktrees:** Use isolated task worktrees and ordinary Git across all hosts. Reuse host-created checkouts and explicitly select PR head/base branches. Preserve Jonathan's personal GitButler checkout. See `git-worktrees`.
 
-**Preference:** Prefer **source available** dependencies agents can read. Vendor critical SDKs under `externals/` (Git subtree preferred over submodules). Pattern files and house generators beat opaque `node_modules`-only knowledge.
+**Preference:** Prefer **source available** dependencies agents can read. Mount critical SDKs under `externals/` as pinned, sparse submodules of their own repositories, fetched by `node --run setup` (see `references/vendoring.md`). Pattern files and house generators beat opaque `node_modules`-only knowledge.
 
 **AI disclosure:** Our own agents follow the public house AI policy (`AI_POLICY.md` in `Resnovas/.github`) exactly as outside contributors do. Every materially AI-written commit carries `Co-authored-by` naming each tool/model at its attribution address (AI-02); add `Assisted-by: TOOL:MODEL` only where `commits.assistedBy` requires it. Follow AI-03 for author-matched sign-off: an agent identity's trailer records provenance; the human certifies the PR through `Accountable human`, which alone suffices on a maintainer's own PR. Human-authored/self-signed commits follow the ordinary human path. Agent PRs start as drafts declaring the tools and `AI level: autonomous`; human review fields belong to the person (AI-01, AI-20, AI-32). Replace incompatible host attribution, not other contributors' trailers. No "Generated with" footer, robot emoji or session line.
 
