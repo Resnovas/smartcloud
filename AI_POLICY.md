@@ -28,7 +28,7 @@ An AI tool that plans or carries out more than one step on its own: editing file
 
 ### Accountable human
 The one named person who answers for a submission.
-They sign off every commit, understand every material change, and reply to reviewers.
+They certify the contribution under [AI-03](#ai-03) by filling `Accountable human`, understand every material change, and reply to reviewers.
 There is exactly one per submission, and it is never an AI tool.
 
 ### Material change
@@ -103,16 +103,26 @@ Signed-off-by: Jane Doe <jane@example.com>
 
 Accepted AI autocomplete counts: if it wrote logic, it is a material change and needs the trailer.
 
-### <a id="ai-03"></a>AI-03: An AI tool never signs off (checked)
+### <a id="ai-03"></a>AI-03: Human certification and agent provenance
 
-`Signed-off-by` certifies the [Developer Certificate of Origin](DCO.md).
-Only a person can make that certification, so a `Signed-off-by` trailer **MUST** name the accountable human and **MUST NOT** name an AI tool.
-By signing off, the accountable human certifies the AI-produced parts as well as their own.
-This is the same approach the Linux kernel takes.
+Only a person can certify the [Developer Certificate of Origin](DCO.md). A human's `Signed-off-by` certifies their contribution, including AI-produced parts. An agent identity's `Signed-off-by` is provenance only and **MUST NOT** be treated as a human DCO certificate. Every ordinary commit still needs an author-matched trailer and AI credit under AI-02.
 
-Tooling the accountable human has set up, including their own agent, **MAY** add the human's sign-off for them.
-It is still their certification, and they stand behind it when they mark the pull request ready ([AI-21](#ai-21)).
-An agent **MUST NOT** add a sign-off for anyone who has not set it up to do so.
+The accountable human certifies agent-authored contributions once per PR through the `Accountable human` field in the PR description, not through an agent trailer or a certificate inferred on a squash. Which path applies depends on the PR author's permission on the repository, read from GitHub's collaborator permission API, never from a description field:
+
+- **A maintainer's own PR** (author has `admin` or `maintain` permission): `Accountable human` naming the author certifies the PR. `Human review` **MAY** stay blank, and no approving GitHub review is required, because GitHub does not let an author approve their own PR. Agent work pushed under a maintainer's account **MUST NOT** be blocked from merging for lack of a self-review.
+- **Any other PR**: `Accountable human` and `Human review` are filled, and a maintainer other than the author submits an approved review on the exact current head with this complete body:
+
+> DCO certification: I certify the Developer Certificate of Origin for all changes in this pull request.
+
+On that path the maintainer's latest review must remain approved, and every later push needs a fresh approval. Agent sign-offs, description fields alone, dismissed or stale reviews and bot reviews do not certify an outside contribution. Human-authored PRs keep ordinary human sign-off and AI-21 fields.
+
+**Named decision approved by Jonathan ([@TGTGamer](https://github.com/TGTGamer)) on 2026-11-28:** this restores the original intent of AI-03 and replaces the 2026-11-20 requirement that the accountable human approve their own PR. Jonathan stays the accountable human for agent work under his account. It does not let an agent impersonate a human, and all other branch protections remain.
+
+Treat a commit authored by a human and signed by that same verified account as that human's own commit. The tool used does not create another identity category. Do not hard-code an author's email or infer account ownership from names, trailers or environment variables.
+
+An agent-authored commit needs a VALID GitHub signature whose signer is the same resolved agent account or bot, compared by stable account ID, not a human account. Sign with the agent's own identity; unsigned, mismatched and unresolvable agent commits fail. No per-tool fingerprint list is needed where GitHub proves this binding.
+
+The local commit-msg hook checks author/trailer structure before a signature exists; it cannot authenticate signing accounts or consent. The shared signature and certification evaluators are tested policy, not live CI gates. Signature-aware CI must use authenticated GitHub data and trusted account policy, never trailers, environment variables or candidate-edited configuration. The [identity proposal](https://github.com/Resnovas/.github/blob/main/docs/commit-signers.md) awaits review and downstream smartcloud integration. Until then, existing CI may still reject agent provenance; do not bypass that gate or claim the new path is operational.
 
 ### <a id="ai-04"></a>AI-04: Understand everything you submit
 
@@ -206,10 +216,12 @@ You **MAY** mark the pull request ready for review only once you have personally
 1. read every changed line;
 1. run the change and the tests yourself, and attached the output ([AI-06](#ai-06));
 1. checked every identifier ([AI-07](#ai-07));
-1. signed off every commit ([AI-03](#ai-03)).
+1. certified the contribution through the applicable [AI-03](#ai-03) path.
 
 Marking it ready means you take responsibility for it.
-At that point `Accountable human` **MUST** be your GitHub handle, and `Human review` **MUST** state what you reviewed and ran.
+At that point `Accountable human` **MUST** be your GitHub handle. `Human review` **MUST** state what you reviewed and ran, except on a maintainer's own pull request, where [AI-03](#ai-03) lets it stay blank.
+
+**Named exception approved by Jonathan ([@TGTGamer](https://github.com/TGTGamer)) on 2026-11-20:** in **Resnovas/.github** and **Resnovas/Eventiva** only, agents **MAY** mark pull requests ready and merge them once all required checks are green, overriding AI-21 and [AI-31](#ai-31) for those actions only. Record this authorization and the agent's verification evidence in the pull request; do not present agent verification as human review. Pull requests still start as disclosed drafts under [AI-20](#ai-20). Configured required reviews, branch protection and required checks still apply. The exception grants no approval or self-approval, bypass, admin merge, force-push, sign-off, deployment or spending authority. Other repositories retain the default restrictions.
 
 ### <a id="evidence"></a>Evidence by type of change
 
@@ -246,8 +258,10 @@ An agent that cannot be traced to a person **MUST NOT** submit anything.
 ### <a id="ai-31"></a>AI-31: Agents open drafts and stop
 
 An agent **MAY** open issues and draft pull requests.
-It **MUST NOT** mark a pull request ready for review, approve, merge, or sign off a commit.
-Those steps belong to the accountable human under [AI-21](#ai-21).
+It **MUST NOT** mark a pull request ready for review or merge, except under the dated, repository-scoped authorization in [AI-21](#ai-21).
+It **MUST NOT** approve a pull request; the AI-21 exception does not grant approval authority.
+An agent identity's sign-off records provenance only, never human certification; follow [AI-03](#ai-03) for the human's PR certification.
+All other certifications and human review decisions remain with the accountable human.
 
 ### <a id="ai-32"></a>AI-32: Agents identify themselves
 
