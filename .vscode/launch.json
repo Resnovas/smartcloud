@@ -55,7 +55,7 @@
         "run",
         "cli",
         "migrate",
-        ".github/config.json"
+        "tests/config/src/fixtures/v1-smartcloud.json"
       ],
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
