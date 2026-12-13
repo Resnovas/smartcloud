@@ -62,7 +62,7 @@
       "run",
       "cli",
       "migrate",
-      ".github/config.json"
+      "tests/config/src/fixtures/v1-smartcloud.json"
     ],
     "cwd": "$ZED_WORKTREE_ROOT",
     "console": "integratedTerminal",

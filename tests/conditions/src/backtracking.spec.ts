@@ -133,17 +133,14 @@ describe('backtrackingRisk', () => {
 
   // Every pattern the docs' YAML examples and smartcloud's own configs, v1
   // included, show must keep working. (Refused patterns the docs discuss are
-  // written inline, never as a YAML example.)
+  // written inline, never as a YAML example.) The shipped v1 config.json is
+  // gone; the fixture still carries those patterns.
   it('accepts every pattern in the docs and the shipped configs', () => {
     const root = join(dirname(fileURLToPath(import.meta.url)), '../../..')
     const docs = (readdirSync(join(root, 'docs'), { recursive: true }) as Array<string>)
       .filter((file) => file.endsWith('.mdx'))
       .map((file) => join(root, 'docs', file))
-    const configs = [
-      join(root, '.github/smartcloud.yml'),
-      join(root, '.github/config.json'),
-      join(root, 'tests/config/src/fixtures/v1-smartcloud.json'),
-    ]
+    const configs = [join(root, '.github/smartcloud.yml'), join(root, 'tests/config/src/fixtures/v1-smartcloud.json')]
     const values = (value: unknown): Array<string> =>
       typeof value === 'string'
         ? [value]
