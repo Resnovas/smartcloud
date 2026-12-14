@@ -61,7 +61,7 @@
     "@swc/helpers": "^0.5.24",
     "@types/node": "^25.9.9",
     "@vitest/coverage-v8": "^5.1.0",
-    "effect": "^3.22.2",
+    "effect": "^3.22.6",
     "esbuild": "^0.28.0",
     "eslint": "^10.14.0",
     "eslint-plugin-jsdoc": "65.5.0",

@@ -15,6 +15,6 @@ allowBuilds:
   esbuild: true
   nx: true
 catalog:
-  effect: 3.22.2
+  effect: 3.22.6
 minimumReleaseAgeExclude:
   - eslint-plugin-jsdoc@65.5.0
