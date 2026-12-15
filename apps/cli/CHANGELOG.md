@@ -1,3 +1,18 @@
+## 2.1.2 (2026-12-15)
+
+### Performance
+
+- **check:** share reads and preserve aggregate coverage ([#764](https://github.com/Resnovas/smartcloud/pull/764))
+
+### Documentation
+
+- **conventions:** document the house closing-reference rule ([#763](https://github.com/Resnovas/smartcloud/pull/763))
+
+### Thank you
+
+- Codex GPT-6.2 Sol
+- Jonathan S @TGTGamer
+
 ## 2.0.2 (2026-11-19)
 
 This was a version bump only for @resnovas/smartcloud to align it with other projects, there were no code changes.
