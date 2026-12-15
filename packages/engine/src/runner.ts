@@ -17,7 +17,20 @@
 import type { Facet, Subject } from '@resnovas/conditions'
 import type { SmartcloudConfig } from '@resnovas/config'
 import { GitHub, type GitHubError, type GitHubService, PrivilegedGitHub } from '@resnovas/integrations.github'
-import { Cause, type Context, Duration, Effect, Exit, LogLevel, Metric, MetricBoundaries, Option } from 'effect'
+import {
+  Cause,
+  type Context,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  LogLevel,
+  Metric,
+  MetricBoundaries,
+  Option,
+  Ref,
+} from 'effect'
 import {
   type CommentEnvelope,
   decodeEvent,
@@ -124,6 +137,70 @@ const readCodeowners = (github: GitHubService, ref: string | undefined): Effect.
 // The facets an issue has; the others only exist on pull requests.
 const ISSUE_FACETS: ReadonlySet<Facet> = new Set(['comments', 'reactions'])
 
+type FacetLoad = {
+  readonly facet: Facet
+  readonly result: Exit.Exit<Partial<Subject>, GitHubError>
+}
+
+// Stage each distinct read once. Keep its exit so an unavailable input
+// only blocks the features that need it.
+const loadFacetResults = <E>(
+  subject: Subject,
+  facets: ReadonlySet<Facet>,
+  capture: <A>(read: Effect.Effect<A, GitHubError>) => Effect.Effect<Exit.Exit<A, GitHubError>, E>,
+  concurrency: number | 'unbounded',
+) =>
+  Effect.gen(function* () {
+    const wanted = [...facets].filter(
+      (facet) => subject[facet] === undefined && (subject.kind === 'pullRequest' || ISSUE_FACETS.has(facet)),
+    )
+    if (wanted.length === 0) return []
+    const github = yield* GitHub
+    const number = subject.number
+    const part = <A>(facet: Facet, result: Exit.Exit<A, GitHubError>): FacetLoad => ({
+      facet,
+      result: Exit.map(result, (value) => ({ [facet]: value })),
+    })
+    const load = <A>(facet: Facet, read: (number: number) => Effect.Effect<A, GitHubError>) =>
+      wanted.includes(facet) ? Effect.map(capture(read(number)), (result) => [part(facet, result)]) : Effect.succeed([])
+
+    const parts = yield* Effect.all(
+      [
+        Effect.gen(function* () {
+          const changed = yield* load('changedFiles', github.listChangedFiles)
+          const result = changed[0]?.result
+          const paths = yield* load('files', (number) => {
+            const shared = result !== undefined && Exit.isSuccess(result) ? result.value.changedFiles : undefined
+            return shared === undefined ? github.listFiles(number) : Effect.succeed(shared.map((file) => file.path))
+          })
+          return [...changed, ...paths]
+        }),
+        // A submitted review removes a requested reviewer. Take the
+        // requested snapshot first so a reviewer cannot fall between reads.
+        Effect.gen(function* () {
+          const requested = yield* Effect.cached(github.listRequestedReviewers(number))
+          const pending = yield* load('pendingReviewers', () => Effect.map(requested, (logins) => logins.length))
+          const listed = yield* load('requestedReviewers', () => requested)
+          const reviews = yield* load('reviews', github.listReviews)
+          return [...pending, ...listed, ...reviews]
+        }),
+        load('commits', github.listCommits),
+        load('mergeable', github.getMergeable),
+        load('checks', github.listChecks),
+        load('codeowners', () => readCodeowners(github, subject.baseBranch)),
+        load('comments', github.listComments),
+        load('reactions', github.getReactions),
+      ],
+      { concurrency },
+    )
+    return parts.flat()
+  }).pipe(
+    Effect.withSpan('smartcloud.engine.loadFacets', {
+      captureStackTrace: false,
+      attributes: { 'subject.kind': subject.kind, facets: [...facets] },
+    }),
+  )
+
 /**
  * Loads the facets a run needs onto a subject, concurrently.
  *
@@ -150,51 +227,10 @@ const ISSUE_FACETS: ReadonlySet<Facet> = new Set(['comments', 'reactions'])
  */
 export const loadFacets = (subject: Subject, facets: ReadonlySet<Facet>): Effect.Effect<Subject, GitHubError, GitHub> =>
   Effect.gen(function* () {
-    const wanted = [...facets].filter(
-      (facet) => subject[facet] === undefined && (subject.kind === 'pullRequest' || ISSUE_FACETS.has(facet)),
-    )
-    if (wanted.length === 0) return subject
-    const github = yield* GitHub
-    const load = <A>(facet: Facet, read: (number: number) => Effect.Effect<A, GitHubError>) =>
-      wanted.includes(facet) ? Effect.map(read(subject.number), (value) => ({ [facet]: value })) : Effect.succeed({})
-    const parts = yield* Effect.all(
-      [
-        // The paths are the changed files' paths, so a load that needs both lists the files once.
-        Effect.gen(function* () {
-          const listed = yield* Effect.cached(github.listChangedFiles(subject.number))
-          const changed = yield* load('changedFiles', () => listed)
-          const paths = yield* load('files', (number) =>
-            'changedFiles' in changed
-              ? Effect.map(listed, (files) => files.map((file) => file.path))
-              : github.listFiles(number),
-          )
-          return { ...paths, ...changed }
-        }),
-        // Requested reviewers are read once, before reviews rather than beside them: GitHub drops a request
-        // when its review lands, so a reviewer is always in one of the two reads.
-        Effect.gen(function* () {
-          const requested = yield* Effect.cached(github.listRequestedReviewers(subject.number))
-          const pending = yield* load('pendingReviewers', () => Effect.map(requested, (logins) => logins.length))
-          const listed = yield* load('requestedReviewers', () => requested)
-          const reviews = yield* load('reviews', github.listReviews)
-          return { ...pending, ...listed, ...reviews }
-        }),
-        load('commits', github.listCommits),
-        load('mergeable', github.getMergeable),
-        load('checks', github.listChecks),
-        load('codeowners', () => readCodeowners(github, subject.baseBranch)),
-        load('comments', github.listComments),
-        load('reactions', github.getReactions),
-      ],
-      { concurrency: 'unbounded' },
-    )
-    return Object.assign({}, subject, ...parts)
-  }).pipe(
-    Effect.withSpan('smartcloud.engine.loadFacets', {
-      captureStackTrace: false,
-      attributes: { 'subject.kind': subject.kind, facets: [...facets] },
-    }),
-  )
+    const loads = yield* loadFacetResults(subject, facets, (read) => Effect.map(read, Exit.succeed), 'unbounded')
+    const parts = yield* Effect.forEach(loads, ({ result }) => result)
+    return parts.length === 0 ? subject : Object.assign({}, subject, ...parts)
+  })
 
 type Outcome = { readonly feature: string; readonly failure: string | undefined; readonly duration: number }
 
@@ -241,8 +277,8 @@ const instrument = <R>(
  * Features that are not turned off, handle the event's kind, are enabled by the config and,
  * when they need it, were given the job's check run, run
  * with bounded concurrency, each isolated: one feature failing is recorded
- * and does not stop the others. Each facet is loaded on its own, so a facet
- * GitHub cannot serve fails only the features that need it, which are
+ * and does not stop the others. Related facets share reads. A facet GitHub
+ * cannot serve fails only the features that need it, which are
  * recorded as failed without running. Interrupting the run interrupts the
  * features rather than recording them as failed. A feature marked `privileged` acts
  * through the `PrivilegedGitHub` service when one is provided; every other
@@ -285,6 +321,8 @@ export const runFeatures = (options: {
    * being skipped, as in a CLI dry run.
    */
   readonly checkRunRequired?: boolean | undefined
+  /** Observes policy outcomes once while an aggregate is running. It cannot decide the aggregate result. */
+  readonly onPolicyComplete?: ((result: RunResult) => Effect.Effect<void, never, GitHub>) | undefined
 }): Effect.Effect<RunResult, EventDecodeError, GitHub> =>
   Effect.gen(function* () {
     const envelope = yield* decodeEvent(options.event, options.payload)
@@ -339,20 +377,13 @@ export const runFeatures = (options: {
     const needs = (feature: Feature) => feature.facets?.(options.config) ?? new Set<Facet>()
     const facets = [...new Set(applicable.flatMap((feature) => [...needs(feature)]))]
     const base = envelope.kind === 'repository' ? undefined : envelope.subject
-    // One exit per facet, so a failed read costs only the features that need it.
-    const loads =
-      base === undefined
-        ? []
-        : yield* Effect.forEach(facets, (facet) => Effect.exit(loadFacets(base, new Set([facet]))), {
-            concurrency: 'unbounded',
-          })
+    const loads = base === undefined ? [] : yield* loadFacetResults(base, new Set(facets), Effect.exit, 4)
     const unavailable = new Map<Facet, string>()
-    const loaded: Array<Subject> = []
-    loads.forEach((exit, index) => {
-      const facet = facets[index]
-      if (Exit.isSuccess(exit)) loaded.push(exit.value)
-      else if (facet !== undefined) unavailable.set(facet, Cause.pretty(exit.cause))
-    })
+    const loaded: Array<Partial<Subject>> = []
+    for (const { facet, result } of loads) {
+      if (Exit.isSuccess(result)) loaded.push(result.value)
+      else unavailable.set(facet, Cause.pretty(result.cause))
+    }
     const subject = base === undefined ? undefined : Object.assign({}, base, ...loaded)
     const privileged = yield* Effect.serviceOption(PrivilegedGitHub)
     const runFeature = (feature: Feature): Effect.Effect<void, unknown, GitHub | Report> =>
@@ -365,6 +396,42 @@ export const runFeatures = (options: {
       ...(subject === undefined ? {} : { subject }),
       ...(options.checkRunId === undefined ? {} : { checkRunId: options.checkRunId }),
     }
+
+    const policy = options.onPolicyComplete
+    const policyFeatures = applicable.filter((feature) => feature.needsCheckRun !== true)
+    const policyNames = new Set(policyFeatures.map(({ name }) => name))
+    const progress =
+      policy === undefined || policyNames.size === 0 || !applicable.some((feature) => feature.needsCheckRun === true)
+        ? undefined
+        : yield* Effect.all({
+            outcomes: Ref.make<ReadonlyArray<Outcome>>([]),
+            ready: Deferred.make<ReadonlyArray<Outcome>>(),
+          })
+    const describe = (outcomes: ReadonlyArray<Outcome>) => ({
+      ran: outcomes.filter(({ failure }) => failure === undefined).map(({ feature }) => feature),
+      failed: outcomes.flatMap(({ feature, failure }) =>
+        failure === undefined ? [] : [{ feature, message: failure }],
+      ),
+      durations: Object.fromEntries(outcomes.map(({ feature, duration }) => [feature, duration])),
+    })
+    // The observer uses no feature worker and cannot move the aggregate's first look.
+    const observer =
+      policy === undefined || progress === undefined
+        ? undefined
+        : yield* Effect.fork(
+            Effect.gen(function* () {
+              const outcomes = yield* progress.ready
+              const snapshot = yield* report.snapshot
+              yield* policy({
+                envelope,
+                skipped: [],
+                ...describe(outcomes),
+                findings: snapshot.findings.filter(({ feature }) => policyNames.has(feature)),
+                changes: snapshot.changes.filter(({ feature }) => policyNames.has(feature)),
+                facts: snapshot.facts.filter(({ feature }) => policyNames.has(feature)),
+              })
+            }),
+          )
 
     const outcomes = yield* Effect.forEach(
       applicable,
@@ -386,18 +453,23 @@ export const runFeatures = (options: {
                   : Effect.succeed({ feature: feature.name, failure: Cause.pretty(cause) }),
               ),
             )
-        return instrument(feature, envelope.kind, report, attempt)
+        const observed = instrument(feature, envelope.kind, report, attempt)
+        if (progress === undefined || feature.needsCheckRun === true) return observed
+        return observed.pipe(
+          Effect.tap((outcome) =>
+            Ref.updateAndGet(progress.outcomes, (existing) => [...existing, outcome]).pipe(
+              Effect.flatMap((completed) =>
+                completed.length === policyFeatures.length ? Deferred.succeed(progress.ready, completed) : Effect.void,
+              ),
+            ),
+          ),
+        )
       },
       { concurrency: options.concurrency ?? 4 },
     )
-    const ran: Array<string> = []
-    const failed: Array<{ feature: string; message: string }> = []
-    const durations: Record<string, number> = {}
-    for (const outcome of outcomes) {
-      durations[outcome.feature] = outcome.duration
-      if (outcome.failure === undefined) ran.push(outcome.feature)
-      else failed.push({ feature: outcome.feature, message: outcome.failure })
-    }
+    // The advisory write cannot delay the final report when the gate is done.
+    if (observer !== undefined) yield* Fiber.interrupt(observer)
+    const { ran, failed, durations } = describe(outcomes)
     const snapshot = yield* report.snapshot
     const counts = {
       ran: ran.length,

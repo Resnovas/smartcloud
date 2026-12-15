@@ -127,6 +127,47 @@ describe('runFeatures', () => {
     }).pipe(Effect.provide(GitHubMemory())),
   )
 
+  it.effect('observes policy completion once without shortening the aggregate wait', () =>
+    Effect.gen(function* () {
+      const previews: Array<ReadonlyArray<string>> = []
+      const gate = feature('aggregate', {
+        needsCheckRun: true,
+        run: () => Effect.sleep('15 seconds'),
+      })
+      const fiber = yield* runFeatures({
+        config,
+        event: 'pull_request',
+        payload: pullRequestPayload,
+        checkRunId: 1,
+        features: [feature('policy'), gate],
+        onPolicyComplete: (result) => Effect.sync(() => void previews.push(result.ran)),
+      }).pipe(Effect.fork)
+      yield* TestClock.adjust('1 second')
+      expect(previews).toStrictEqual([['policy']])
+      expect(Option.isNone(yield* Fiber.poll(fiber))).toBe(true)
+      yield* TestClock.adjust('14 seconds')
+      expect((yield* Fiber.join(fiber)).ran).toStrictEqual(['policy', 'aggregate'])
+      expect(previews).toHaveLength(1)
+    }).pipe(Effect.provide(GitHubMemory())),
+  )
+
+  it.effect('finishes the run even if the advisory publisher stalls', () =>
+    Effect.gen(function* () {
+      const gate = feature('aggregate', { needsCheckRun: true, run: () => Effect.sleep('15 seconds') })
+      const fiber = yield* runFeatures({
+        config,
+        event: 'pull_request',
+        payload: pullRequestPayload,
+        checkRunId: 1,
+        features: [feature('policy'), gate],
+        onPolicyComplete: () => Effect.never,
+      }).pipe(Effect.fork)
+      yield* TestClock.adjust('15 seconds')
+      expect(Option.isSome(yield* Fiber.poll(fiber))).toBe(true)
+      expect((yield* Fiber.join(fiber)).ran).toStrictEqual(['policy', 'aggregate'])
+    }).pipe(Effect.provide(GitHubMemory())),
+  )
+
   it.effect('a facet GitHub cannot serve fails only the features that need it', () =>
     Effect.gen(function* () {
       const { service } = memory()
@@ -263,6 +304,68 @@ describe('runFeatures', () => {
       expect(seen[0]).toMatchObject({ files: ['src/a.ts'], commits: [{ sha: 'a' }] })
       expect(seen[0]).not.toHaveProperty('reviews')
     }).pipe(Effect.provideService(GitHub, memory().service)),
+  )
+
+  it.effect('shares related facet reads across features and orders reviewer snapshots', () =>
+    Effect.gen(function* () {
+      const { service, state } = memory()
+      const seen: Array<Subject | undefined> = []
+      const from = (name: string, facets: NonNullable<Feature['facets']>) =>
+        feature(name, { facets, run: (context) => Effect.sync(() => void seen.push(context.subject)) })
+      const result = yield* runFeatures({
+        config,
+        event: 'pull_request',
+        payload: pullRequestPayload,
+        features: [
+          from('files', () => new Set(['files', 'pendingReviewers'])),
+          from('changed', () => new Set(['changedFiles', 'requestedReviewers'])),
+          from('reviews', () => new Set(['reviews'])),
+        ],
+      }).pipe(Effect.provideService(GitHub, service))
+      expect(result.ran).toStrictEqual(['files', 'changed', 'reviews'])
+      expect(state.calls.filter((call) => call === 'listFiles' || call === 'listChangedFiles')).toStrictEqual([
+        'listChangedFiles',
+      ])
+      expect(state.calls.filter((call) => call === 'listRequestedReviewers' || call === 'listReviews')).toStrictEqual([
+        'listRequestedReviewers',
+        'listReviews',
+      ])
+      expect(seen).toHaveLength(3)
+      for (const subject of seen)
+        expect(subject).toMatchObject({
+          files: ['src/a.ts'],
+          changedFiles: [{ path: 'src/a.ts' }],
+          requestedReviewers: ['bo'],
+          pendingReviewers: 1,
+          reviews: [{ author: 'ann' }],
+        })
+    }),
+  )
+
+  it.effect('keeps paths and submitted reviews available when the related reads fail', () =>
+    Effect.gen(function* () {
+      const { service } = memory()
+      const github = {
+        ...service,
+        listChangedFiles: () => Effect.fail(new Forbidden({ operation: 'listChangedFiles', detail: 'no access' })),
+        listRequestedReviewers: () =>
+          Effect.fail(new Forbidden({ operation: 'listRequestedReviewers', detail: 'no access' })),
+      }
+      const result = yield* runFeatures({
+        config,
+        event: 'pull_request',
+        payload: pullRequestPayload,
+        features: [
+          feature('all', { facets: () => new Set(['changedFiles', 'pendingReviewers', 'requestedReviewers']) }),
+          feature('independent', { facets: () => new Set(['files', 'reviews']) }),
+        ],
+      }).pipe(Effect.provideService(GitHub, github))
+      expect(result.ran).toStrictEqual(['independent'])
+      expect(result.failed).toHaveLength(1)
+      expect(result.failed[0]?.message).toEqual(expect.stringContaining('could not load changedFiles'))
+      expect(result.failed[0]?.message).toEqual(expect.stringContaining('could not load pendingReviewers'))
+      expect(result.failed[0]?.message).toEqual(expect.stringContaining('could not load requestedReviewers'))
+    }),
   )
 
   it.effect('an unsupported event is a notice and runs nothing', () =>
@@ -610,6 +713,36 @@ describe('engine telemetry', () => {
 })
 
 describe('loadFacets, shared reads', () => {
+  it.effect('returns a standalone read failure without waiting on another facet', () =>
+    Effect.gen(function* () {
+      const { service } = memory()
+      const github = {
+        ...service,
+        listFiles: () => Effect.fail(new Forbidden({ operation: 'listFiles', detail: 'no access' })),
+        listReviews: () => Effect.never,
+      }
+      const subject: Subject = {
+        kind: 'pullRequest',
+        number: 7,
+        title: 't',
+        body: '',
+        author: 'a',
+        open: true,
+        locked: false,
+        labels: [],
+        updatedAt: new Date(0),
+      }
+      const fiber = yield* loadFacets(subject, new Set(['files', 'reviews'])).pipe(
+        Effect.provideService(GitHub, github),
+        Effect.exit,
+        Effect.fork,
+      )
+      yield* TestClock.adjust('1 second')
+      expect(Option.isSome(yield* Fiber.poll(fiber))).toBe(true)
+      expect(Exit.isFailure(yield* Fiber.join(fiber))).toBe(true)
+    }),
+  )
+
   it.effect('reads the requested reviewers once, before the reviews', () =>
     Effect.gen(function* () {
       const { service } = memory()

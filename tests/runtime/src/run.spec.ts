@@ -16,7 +16,7 @@
 
 import { NodeContext } from '@effect/platform-node'
 import { describe, expect, it } from '@effect/vitest'
-import { GitHub, Unavailable } from '@resnovas/integrations.github'
+import { Forbidden, GitHub, POLICY_FEEDBACK_CHECK, Unavailable, type CommitCheck } from '@resnovas/integrations.github'
 import {
   command,
   describeWrite,
@@ -31,7 +31,7 @@ import {
   UnexpectedResponse,
   type Connect,
 } from '@resnovas/runtime'
-import { ConfigProvider, Effect } from 'effect'
+import { ConfigProvider, Effect, Fiber, Option, TestClock } from 'effect'
 import { CONVENTIONS, fixture, issue, LABELS, memory, pull, PUSH, recording, withConfig } from './fixtures.js'
 import { carried, observe, spanNamed } from './observe.js'
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
@@ -91,6 +91,90 @@ describe('triggers and synthetic events', () => {
 })
 
 describe('runEvent and dryRun', () => {
+  it.effect('publishes policy feedback while the original aggregate waits for a late check', () =>
+    Effect.gen(function* () {
+      const { service, state } = memory({ '.github/smartcloud.yml': CONVENTIONS + 'required: {}\n' })
+      const self: CommitCheck = {
+        name: 'smartcloud',
+        source: 'checkRun',
+        id: 8,
+        app: 'github-actions',
+        state: 'pending',
+        detail: 'in_progress',
+      }
+      state.commitChecks.set('abc123', [self])
+      const fiber = yield* runEvent({
+        config: {},
+        event: { name: 'pull_request', payload: { action: 'synchronize', pull_request: pull } },
+        checkRunId: 8,
+        checkRunRequired: true,
+      }).pipe(Effect.provideService(GitHub, service), Effect.fork)
+      yield* TestClock.adjust('1 second')
+      expect(Option.isNone(yield* Fiber.poll(fiber))).toBe(true)
+      expect(state.checkRuns).toHaveLength(1)
+      expect(state.checkRuns[0]).toMatchObject({
+        name: POLICY_FEEDBACK_CHECK,
+        headSha: 'abc123',
+        status: 'completed',
+        conclusion: 'failure',
+        summary: expect.stringContaining('conventions.title'),
+      })
+      state.commitChecks.set('abc123', [
+        self,
+        {
+          name: 'late CI',
+          source: 'checkRun',
+          id: 9,
+          app: 'github-actions',
+          state: 'failure',
+          detail: 'failure',
+        },
+      ])
+      yield* TestClock.adjust('14 seconds')
+      const outcome = yield* Fiber.join(fiber)
+      expect(outcome.result.findings.map(({ rule }) => rule)).toStrictEqual(['conventions.title', 'required.failed'])
+      expect(state.checkRuns.filter(({ name }) => name === POLICY_FEEDBACK_CHECK)).toHaveLength(1)
+    }),
+  )
+
+  it.effect('retains final reporting when early feedback is refused', () =>
+    Effect.gen(function* () {
+      const { service, state } = memory({
+        '.github/smartcloud.yml': CONVENTIONS + 'required: {}\n',
+      })
+      state.commitChecks.set('abc123', [
+        {
+          name: 'smartcloud',
+          source: 'checkRun',
+          id: 8,
+          app: 'github-actions',
+          state: 'pending',
+          detail: 'in_progress',
+        },
+      ])
+      const github = {
+        ...service,
+        createCheckRun: (check: Parameters<typeof service.createCheckRun>[0]) =>
+          check.name === POLICY_FEEDBACK_CHECK
+            ? Effect.fail(new Forbidden({ operation: 'createCheckRun', detail: 'no access' }))
+            : service.createCheckRun(check),
+      }
+      const fiber = yield* runEvent({
+        config: {},
+        event: { name: 'pull_request', payload: { action: 'synchronize', pull_request: pull } },
+        checkRunId: 8,
+        checkRunRequired: true,
+      }).pipe(Effect.provideService(GitHub, github), Effect.fork)
+      yield* TestClock.adjust('15 seconds')
+      const outcome = yield* Fiber.join(fiber)
+      expect(outcome.result.findings.map(({ rule }) => rule)).toStrictEqual(['conventions.title', 'required.passed'])
+      expect(state.checkRuns.map(({ name }) => name)).toStrictEqual([
+        'smartcloud / conventions',
+        'smartcloud / required',
+      ])
+    }),
+  )
+
   it.effect('runs features and publishes the report', () =>
     Effect.gen(function* () {
       const { service, state } = memory({ '.github/smartcloud.yml': CONVENTIONS })

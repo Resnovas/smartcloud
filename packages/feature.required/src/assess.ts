@@ -15,7 +15,7 @@
  */
 
 import { compilePattern } from '@resnovas/conditions'
-import { CHECK_RUN_EXTERNAL_ID, type CommitCheck } from '@resnovas/integrations.github'
+import { CHECK_RUN_EXTERNAL_ID, POLICY_FEEDBACK_CHECK, type CommitCheck } from '@resnovas/integrations.github'
 
 /**
  * How the check runs smartcloud publishes for its features are named. They
@@ -148,7 +148,10 @@ export const assessChecks = (
     publishers.has(check.app)
   // The latest run of each check is picked first, so a newer marked smartcloud
   // run replaces an older unmarked one of the same app and name before it is left out.
-  const counted = latestChecks(checks.filter((check) => !aggregate(check)))
+  // An advisory update must never hide another job with the same name.
+  const counted = latestChecks(
+    checks.filter((check) => !aggregate(check) && !(check.name === POLICY_FEEDBACK_CHECK && smartcloudFeature(check))),
+  )
     .filter((check) => !smartcloudFeature(check))
     .filter(
       (check) =>

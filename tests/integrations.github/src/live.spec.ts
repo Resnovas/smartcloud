@@ -34,6 +34,51 @@ const live = (routes: Routes, committer?: { name: string; email: string }) => {
   return { service, requests: fake.requests }
 }
 
+describe('live GitHub: request concurrency', () => {
+  it.live('bounds the combined main and checks traffic while completing all reads', () =>
+    Effect.gen(function* () {
+      let active = 0
+      let peak = 0
+      const routes: Record<string, Reply> = {}
+      for (let index = 0; index < 12; index++) {
+        routes[`GET ${REPO}/pulls/${index}`] = { body: [] }
+        routes[`GET ${REPO}/commits/sha-${index}/check-runs`] = { body: { total_count: 0, check_runs: [] } }
+        routes[`GET ${REPO}/commits/sha-${index}/statuses`] = { body: [] }
+      }
+      const fake = fakeFetch(routes)
+      const fetch: typeof globalThis.fetch = (input, init) =>
+        Effect.runPromise(
+          Effect.acquireUseRelease(
+            Effect.sync(() => {
+              active++
+              peak = Math.max(peak, active)
+            }),
+            () => Effect.sleep('25 millis').pipe(Effect.zipRight(Effect.promise(() => fake.fetch(input, init)))),
+            () => Effect.sync(() => void active--),
+          ),
+        )
+      const github = yield* makeLiveGitHub({
+        token: Redacted.make('test-token'),
+        checksToken: Redacted.make('test-checks-token'),
+        coordinates: { owner: 'Resnovas', repo: 'example' },
+        fetch,
+        retry: Schedule.recurs(0),
+      })
+      const results = yield* Effect.forEach(
+        Array.from({ length: 12 }, (_, index) => index),
+        (index) =>
+          index % 2 === 0
+            ? github.repositoryRequest({ method: 'GET', path: `/pulls/${index}` })
+            : github.listCommitChecks(`sha-${index}`),
+        { concurrency: 'unbounded' },
+      )
+      expect(results).toStrictEqual(Array.from({ length: 12 }, () => []))
+      expect(peak).toBe(8)
+      expect(active).toBe(0)
+    }),
+  )
+})
+
 describe('live GitHub: conditional reads', () => {
   const connect = (routes: Routes) => {
     const fake = fakeFetch(routes)
@@ -60,19 +105,37 @@ describe('live GitHub: conditional reads', () => {
     Effect.gen(function* () {
       const { github, fake } = connect({
         [`GET ${REPO}/commits/abc/check-runs`]: [
-          { body: { total_count: 1, check_runs: [run] }, headers: { etag: '"runs-1"' } },
+          {
+            body: { total_count: 2, check_runs: [run, { ...run, id: 2, name: 'smartcloud' }] },
+            headers: { etag: '"runs-1"' },
+          },
+          { status: 304, headers: { etag: '"runs-1"' } },
           { status: 304, headers: { etag: '"runs-1"' } },
           { body: { total_count: 0, check_runs: [] }, headers: { etag: '"runs-2"' } },
+          { status: 304, headers: { etag: '"runs-2"' } },
         ],
         [`GET ${REPO}/commits/abc/statuses`]: { body: [] },
       })
       const service = yield* github
       const first = yield* service.listCommitChecks('abc')
-      expect(first).toHaveLength(1)
+      expect(first.map((check) => check.name)).toStrictEqual(['ci', 'smartcloud'])
+      expect(yield* service.listCommitChecks('abc')).toStrictEqual(first)
       expect(yield* service.listCommitChecks('abc')).toStrictEqual(first)
       expect(yield* service.listCommitChecks('abc')).toStrictEqual([])
+      expect(yield* service.listCommitChecks('abc')).toStrictEqual([])
       // Statuses came back without an ETag, so they are never sent one.
-      expect(fake.conditions).toStrictEqual([undefined, undefined, '"runs-1"', undefined, '"runs-1"', undefined])
+      expect(fake.conditions).toStrictEqual([
+        undefined,
+        undefined,
+        '"runs-1"',
+        undefined,
+        '"runs-1"',
+        undefined,
+        '"runs-1"',
+        undefined,
+        '"runs-2"',
+        undefined,
+      ])
     }),
   )
 

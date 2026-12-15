@@ -22,7 +22,9 @@ import { recording, repository } from './fixtures.js'
 
 describe('feature flags', () => {
   it('has one flag per feature, named for it and on by default', () => {
-    expect(FEATURES.map((feature) => flagFor(feature.name)).sort()).toStrictEqual(Object.keys(FEATURE_FLAGS).sort())
+    expect([...FEATURES.map((feature) => flagFor(feature.name)), 'smartcloud-policy-feedback'].sort()).toStrictEqual(
+      Object.keys(FEATURE_FLAGS).sort(),
+    )
     expect(Object.values(FEATURE_FLAGS).every((value) => value)).toBe(true)
   })
 
