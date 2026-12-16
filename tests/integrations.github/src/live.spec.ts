@@ -1461,6 +1461,21 @@ describe('live GitHub: backports', () => {
     }),
   )
 
+  it.effect('reads an account type, reporting an unknown login as not found', () =>
+    Effect.gen(function* () {
+      const github = yield* live({
+        'GET /users/jane': { body: { login: 'jane', type: 'User' } },
+        'GET /users/Resnovas': { body: { login: 'Resnovas', type: 'Organization' } },
+        'GET /users/some-app': { body: { login: 'some-app', type: 'Bot' } },
+        'GET /users/ghost-person': { status: 404, body: { message: 'Not Found' } },
+      }).service
+      expect(yield* github.getAccountType('jane')).toBe('User')
+      expect(yield* github.getAccountType('Resnovas')).toBe('Organization')
+      expect(yield* github.getAccountType('some-app')).toBe('Bot')
+      expect((yield* Effect.flip(github.getAccountType('ghost-person')))._tag).toBe('NotFound')
+    }),
+  )
+
   it.effect(
     'cherry-picks through a scratch commit and a merge, then opens a pull request from one signed-off commit',
     () =>

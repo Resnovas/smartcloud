@@ -424,6 +424,7 @@ export const cacheReads = (inner: GitHubService): Effect.Effect<GitHubService> =
           caches.checks.invalidateAll,
         ]),
       getCommit: inner.getCommit,
+      getAccountType: inner.getAccountType,
       backport: (request) =>
         writing(inner.backport(request), [
           caches.contents.invalidateAll,

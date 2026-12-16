@@ -29,6 +29,7 @@ export { autoMergeRefusal, disableAutoMerge, enableAutoMerge, MERGE_METHODS, rea
 export type { AutoMergeState, MergeMethod } from './auto-merge.js'
 export { GitHub } from './service.js'
 export type {
+  AccountType,
   Annotation,
   ArchiveEntry,
   ArchiveLocation,

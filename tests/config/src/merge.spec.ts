@@ -90,6 +90,17 @@ describe('mergeLocked', () => {
     )
   })
 
+  it('lets a repository turn off the human-review field that the house preset leaves unset', () => {
+    const house = Either.getOrThrow(
+      mergeLocked(empty, { disclosure: { requireDraft: true, maintainerLevel: 'warning' } }, 'house'),
+    )
+    const merged = mergeLocked(house, { disclosure: { requireReview: false } }, 'repo')
+    expect(Either.isRight(merged) && merged.right.value).toStrictEqual({
+      disclosure: { requireDraft: true, maintainerLevel: 'warning', requireReview: false },
+    })
+    expect(Either.isLeft(mergeLocked(house, { disclosure: { requireDraft: false } }, 'repo'))).toBe(true)
+  })
+
   it('locks a scalar against an object and an object against a scalar', () => {
     const base = Either.getOrThrow(mergeLocked(empty, { a: { b: 1 }, c: 1 }, 'house'))
     expect(Either.isLeft(mergeLocked(base, { a: 1 }, 'repo'))).toBe(true)
