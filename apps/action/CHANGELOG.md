@@ -1,3 +1,13 @@
+## 2.2.0 (2026-12-17)
+
+### Features
+
+- **disclosure:** accept any person as accountable human and add requireReview ([#786](https://github.com/Resnovas/smartcloud/pull/786))
+
+### Thank you
+
+- Developers @ResnovasLtd
+
 ## 2.1.2 (2026-12-15)
 
 ### Performance
