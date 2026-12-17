@@ -206,16 +206,20 @@ describe('disclosureFeature', () => {
     }),
   )
 
-  it.effect('leaving draft requires the author as accountable human and a review statement', () =>
+  it.effect('leaving draft requires a person as accountable human and a review statement', () =>
     Effect.gen(function* () {
       const result = yield* runOn(disclosureFeature, {
         config,
-        body: body({ accountable: '@someone-else', review: '' }),
+        body: body({ accountable: '@nobody-here', review: '' }),
         commits: [aiCommit],
         action: 'ready_for_review',
       })
       expect(result.findings.map((finding) => [finding.rule, finding.message, finding.link])).toStrictEqual([
-        ['AI-21', '"Accountable human:" must be the pull request author, @contrib.', `${base}#ai-21`],
+        [
+          'AI-21',
+          `"Accountable human: @nobody-here" is not a person's GitHub account. Name a GitHub user, not a bot or organization.`,
+          `${base}#ai-21`,
+        ],
         [
           'AI-21',
           '"Human review:" is empty. State what you personally reviewed and ran before marking this ready.',
@@ -223,18 +227,68 @@ describe('disclosureFeature', () => {
         ],
       ])
       const missing = yield* runOn(disclosureFeature, { config, body: body({ accountable: '' }), commits: [aiCommit] })
-      expect(rules(missing.findings)).toStrictEqual(['AI-21'])
+      expect(missing.findings.map((finding) => finding.message)).toStrictEqual([
+        '"Accountable human:" is empty. Name the person accountable for this pull request by their GitHub login, such as @octocat.',
+      ])
     }),
   )
 
-  it.effect('the accountable human matches the author ignoring case, with or without @', () =>
+  it.effect('any person may be the accountable human, ignoring case, with or without @', () =>
+    Effect.gen(function* () {
+      for (const accountable of ['CONTRIB', '@TGTGamer']) {
+        const result = yield* runOn(disclosureFeature, { config, body: body({ accountable }), commits: [aiCommit] })
+        expect(result.findings).toStrictEqual([])
+      }
+    }),
+  )
+
+  it.effect('a bot-authored pull request passes when a person is accountable', () =>
     Effect.gen(function* () {
       const result = yield* runOn(disclosureFeature, {
         config,
-        body: body({ accountable: 'CONTRIB' }),
+        author: 'amp-for-github[bot]',
+        body: body({ accountable: '@tgtgamer' }),
         commits: [aiCommit],
+        action: 'ready_for_review',
       })
       expect(result.findings).toStrictEqual([])
+    }),
+  )
+
+  it.effect('a bot or organization cannot be the accountable human, even as the author', () =>
+    Effect.gen(function* () {
+      for (const accountable of ['@amp-for-github[bot]', 'some-app', '@Resnovas']) {
+        const result = yield* runOn(disclosureFeature, {
+          config,
+          author: 'amp-for-github[bot]',
+          body: body({ accountable }),
+          commits: [aiCommit],
+        })
+        expect(result.findings.map((finding) => [finding.rule, finding.level, finding.message])).toStrictEqual([
+          [
+            'AI-21',
+            'error',
+            `"Accountable human: ${accountable}" is not a person's GitHub account. Name a GitHub user, not a bot or organization.`,
+          ],
+        ])
+      }
+    }),
+  )
+
+  it.effect('requireReview: false lets any author leave the human-review field empty', () =>
+    Effect.gen(function* () {
+      const pr = {
+        author: 'amp-for-github[bot]',
+        body: body({ accountable: '@tgtgamer', review: '' }),
+        commits: [aiCommit],
+      }
+      const required = yield* runOn(disclosureFeature, { ...pr, config })
+      expect(required.findings.map((finding) => [finding.rule, finding.level])).toStrictEqual([['AI-21', 'error']])
+      const off = yield* runOn(disclosureFeature, {
+        ...pr,
+        config: { ...config, disclosure: { requireDraft: true, maintainerLevel: 'warning', requireReview: false } },
+      })
+      expect(off.findings).toStrictEqual([])
     }),
   )
 

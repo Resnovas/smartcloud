@@ -1725,6 +1725,9 @@
         "requireDraft": {
           "type": "boolean"
         },
+        "requireReview": {
+          "type": "boolean"
+        },
         "maintainerLevel": {
           "$ref": "#/$defs/Level"
         }

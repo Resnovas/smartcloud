@@ -23,9 +23,8 @@ import {
   makeAiIdentityMatcher,
   policyBase,
   pullRequestCommits,
-  sameLogin,
 } from '@resnovas/feature.commits'
-import { GitHub } from '@resnovas/integrations.github'
+import { GitHub, type GitHubError, type GitHubService } from '@resnovas/integrations.github'
 import { Effect } from 'effect'
 import { type Disclosure, type DisclosureLabels, disclosureLabels, isLevel, LEVELS, parseDisclosure } from './parse.js'
 
@@ -46,104 +45,130 @@ interface Evidence {
   readonly aiCoAuthored: boolean
   readonly action: string | undefined
   readonly requireDraft: boolean
+  readonly requireReview: boolean
   readonly base: string
 }
 
 const listsNoTools = (tools: string | undefined) => tools === undefined || tools.toLowerCase() === 'none'
 
+// A GitHub login with an optional leading `@`. A bot's login ends in `[bot]`,
+// so it never matches and is rejected without asking GitHub.
+const LOGIN = /^@?([a-z\d][a-z\d-]*)$/i
+
+/**
+ * Whether the accountable field names a person's GitHub account. The author
+ * need not be that person: an agent or app may open the pull request for them.
+ */
+const namesPerson = (github: GitHubService, value: string): Effect.Effect<boolean, GitHubError> => {
+  const login = LOGIN.exec(value)?.[1]
+  if (login === undefined) return Effect.succeed(false)
+  return github.getAccountType(login).pipe(
+    Effect.map((type) => type === 'User'),
+    Effect.catchTag('NotFound', () => Effect.succeed(false)),
+  )
+}
+
 /**
  * Checks the disclosure against AI-01, AI-20 and AI-21.
  *
  * @param evidence - The pull request, its disclosure and its commits' attribution.
+ * @param github - Looks up the account named as accountable.
  * @returns The broken rules.
  */
-const checkDisclosure = (evidence: Evidence): ReadonlyArray<Draft> => {
-  const { disclosure, labels, subject, base } = evidence
-  const ai01 = `${base}/AI_POLICY.md#ai-01`
-  // Crediting the tool as a co-author is AI-02 in the house policy, even when a disclosure prompts the check.
-  const ai02 = `${base}/AI_POLICY.md#ai-02`
-  const levels = LEVELS.join(', ')
-  if (disclosure.level === undefined) {
-    return [
-      {
-        rule: 'AI-01',
-        message: `The AI disclosure is missing. Fill in "${labels.level}:" with one of: ${levels}.`,
-        link: ai01,
-      },
-    ]
-  }
-  if (!isLevel(disclosure.level)) {
-    return [
-      {
-        rule: 'AI-01',
-        message: `"${labels.level}: ${disclosure.level}" is not a level. Use one of: ${levels}.`,
-        link: ai01,
-      },
-    ]
-  }
-  if (disclosure.level === 'unassisted') {
-    return [
-      ...(listsNoTools(disclosure.tools)
-        ? []
-        : [
-            {
-              rule: 'AI-01',
-              message: `${labels.level} is unassisted but ${labels.tools} lists "${disclosure.tools}".`,
-              link: ai01,
-            },
-          ]),
-      ...evidence.aiAttributed.map((sha) => ({
-        rule: 'AI-01',
-        message: `${labels.level} is unassisted but this commit credits an AI tool.`,
-        link: ai01,
-        commit: sha,
-      })),
-    ]
-  }
+const checkDisclosure = (evidence: Evidence, github: GitHubService): Effect.Effect<ReadonlyArray<Draft>, GitHubError> =>
+  Effect.gen(function* () {
+    const { disclosure, labels, subject, base } = evidence
+    const ai01 = `${base}/AI_POLICY.md#ai-01`
+    // Crediting the tool as a co-author is AI-02 in the house policy, even when a disclosure prompts the check.
+    const ai02 = `${base}/AI_POLICY.md#ai-02`
+    const levels = LEVELS.join(', ')
+    if (disclosure.level === undefined) {
+      return [
+        {
+          rule: 'AI-01',
+          message: `The AI disclosure is missing. Fill in "${labels.level}:" with one of: ${levels}.`,
+          link: ai01,
+        },
+      ]
+    }
+    if (!isLevel(disclosure.level)) {
+      return [
+        {
+          rule: 'AI-01',
+          message: `"${labels.level}: ${disclosure.level}" is not a level. Use one of: ${levels}.`,
+          link: ai01,
+        },
+      ]
+    }
+    if (disclosure.level === 'unassisted') {
+      return [
+        ...(listsNoTools(disclosure.tools)
+          ? []
+          : [
+              {
+                rule: 'AI-01',
+                message: `${labels.level} is unassisted but ${labels.tools} lists "${disclosure.tools}".`,
+                link: ai01,
+              },
+            ]),
+        ...evidence.aiAttributed.map((sha) => ({
+          rule: 'AI-01',
+          message: `${labels.level} is unassisted but this commit credits an AI tool.`,
+          link: ai01,
+          commit: sha,
+        })),
+      ]
+    }
 
-  const found: Array<Draft> = []
-  if (listsNoTools(disclosure.tools)) {
-    found.push({
-      rule: 'AI-01',
-      message: `${labels.level} is ${disclosure.level}; name every tool and model in "${labels.tools}:".`,
-      link: ai01,
-    })
-  }
-  if (!evidence.aiCoAuthored) {
-    found.push({
-      rule: 'AI-02',
-      message: `${labels.level} is ${disclosure.level} but no commit has a Co-authored-by trailer for the AI tool.`,
-      link: ai02,
-    })
-  }
-  // AI-assisted pull requests start as drafts and leave draft only once the
-  // accountable human has reviewed them.
-  if (subject.draft !== true) {
-    if (evidence.requireDraft && evidence.action === 'opened') {
+    const found: Array<Draft> = []
+    if (listsNoTools(disclosure.tools)) {
       found.push({
-        rule: 'AI-20',
-        message: 'AI-assisted pull requests must be opened as drafts. Convert this one to a draft.',
-        link: `${base}/AI_POLICY.md#ai-20`,
+        rule: 'AI-01',
+        message: `${labels.level} is ${disclosure.level}; name every tool and model in "${labels.tools}:".`,
+        link: ai01,
       })
     }
-    const ai21 = `${base}/AI_POLICY.md#ai-21`
-    if (disclosure.accountable === undefined || !sameLogin(disclosure.accountable, subject.author)) {
+    if (!evidence.aiCoAuthored) {
       found.push({
-        rule: 'AI-21',
-        message: `"${labels.accountable}:" must be the pull request author, @${subject.author}.`,
-        link: ai21,
+        rule: 'AI-02',
+        message: `${labels.level} is ${disclosure.level} but no commit has a Co-authored-by trailer for the AI tool.`,
+        link: ai02,
       })
     }
-    if (disclosure.review === undefined) {
-      found.push({
-        rule: 'AI-21',
-        message: `"${labels.review}:" is empty. State what you personally reviewed and ran before marking this ready.`,
-        link: ai21,
-      })
+    // AI-assisted pull requests start as drafts and leave draft only once the
+    // accountable human has reviewed them.
+    if (subject.draft !== true) {
+      if (evidence.requireDraft && evidence.action === 'opened') {
+        found.push({
+          rule: 'AI-20',
+          message: 'AI-assisted pull requests must be opened as drafts. Convert this one to a draft.',
+          link: `${base}/AI_POLICY.md#ai-20`,
+        })
+      }
+      const ai21 = `${base}/AI_POLICY.md#ai-21`
+      if (disclosure.accountable === undefined) {
+        found.push({
+          rule: 'AI-21',
+          message: `"${labels.accountable}:" is empty. Name the person accountable for this pull request by their GitHub login, such as @octocat.`,
+          link: ai21,
+        })
+      } else if (!(yield* namesPerson(github, disclosure.accountable))) {
+        found.push({
+          rule: 'AI-21',
+          message: `"${labels.accountable}: ${disclosure.accountable}" is not a person's GitHub account. Name a GitHub user, not a bot or organization.`,
+          link: ai21,
+        })
+      }
+      if (evidence.requireReview && disclosure.review === undefined) {
+        found.push({
+          rule: 'AI-21',
+          message: `"${labels.review}:" is empty. State what you personally reviewed and ran before marking this ready.`,
+          link: ai21,
+        })
+      }
     }
-  }
-  return found
-}
+    return found
+  })
 
 /**
  * The disclosure feature (SMC-9): a pull request states how AI was used, and
@@ -161,8 +186,10 @@ const checkDisclosure = (evidence: Evidence): ReadonlyArray<Draft> => {
  *   `Co-authored-by`.
  * - AI-20: an AI-assisted pull request is opened as a draft, unless
  *   `disclosure.requireDraft` is false.
- * - AI-21: a non-draft AI-assisted pull request names its author as the
- *   accountable human and states the human review.
+ * - AI-21: a non-draft AI-assisted pull request names a person's GitHub
+ *   account (a `User`, not a bot or organization) as the accountable human,
+ *   so an agent or app may open it for them, and states the human review,
+ *   unless `disclosure.requireReview` is false.
  *
  * AI identities are those of `@resnovas/feature.commits`, including
  * `commits.aiIdentities`. Trusted bots are skipped, and maintainers' errors
@@ -197,18 +224,22 @@ export const disclosureFeature: Feature = {
       const isAi = makeAiIdentityMatcher(context.config.commits?.aiIdentities)
       const attributions = commits.map((commit) => ({ sha: commit.sha, ...classifyAttribution(commit.message, isAi) }))
       const labels = disclosureLabels(section.fields)
-      const found = checkDisclosure({
-        subject,
-        disclosure: parseDisclosure(subject.body, labels),
-        labels,
-        aiAttributed: attributions
-          .filter((attribution) => attribution.aiAttributed)
-          .map((attribution) => attribution.sha),
-        aiCoAuthored: attributions.some((attribution) => attribution.aiCoAuthored),
-        action: context.envelope.action,
-        requireDraft: section.requireDraft !== false,
-        base: policyBase(context.config),
-      })
+      const found = yield* checkDisclosure(
+        {
+          subject,
+          disclosure: parseDisclosure(subject.body, labels),
+          labels,
+          aiAttributed: attributions
+            .filter((attribution) => attribution.aiAttributed)
+            .map((attribution) => attribution.sha),
+          aiCoAuthored: attributions.some((attribution) => attribution.aiCoAuthored),
+          action: context.envelope.action,
+          requireDraft: section.requireDraft !== false,
+          requireReview: section.requireReview !== false,
+          base: policyBase(context.config),
+        },
+        github,
+      )
       const report = yield* Report
       for (const draft of found) {
         yield* report.add({ feature: NAME, level: levelFor(role, draft.rule, section.maintainerLevel), ...draft })

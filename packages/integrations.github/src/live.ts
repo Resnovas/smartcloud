@@ -24,6 +24,7 @@ import { fromGraphqlErrors, fromStatus, type GitHubError, ValidationFailed } fro
 import { isGraphqlWrite } from './graphql.js'
 import { type CallDetails, instrumentCall, statusTracker } from './telemetry.js'
 import {
+  type AccountType,
   type Annotation,
   type CheckRun,
   type CommitCheck,
@@ -1353,6 +1354,13 @@ export const makeLiveGitHub = (options: LiveOptions): Effect.Effect<GitHubServic
             message: data.message,
             parents: data.parents.map((parent) => parent.sha),
           })),
+        ),
+      getAccountType: (username) =>
+        call('getAccountType', () => octokit.rest.users.getByUsername({ username })).pipe(
+          // GitHub documents only these three; anything else is not a person.
+          Effect.map(({ data }): AccountType =>
+            data.type === 'User' || data.type === 'Organization' ? data.type : 'Bot',
+          ),
         ),
       backport,
       repositoryRequest,

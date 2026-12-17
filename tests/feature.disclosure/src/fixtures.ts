@@ -17,7 +17,7 @@
 import type { Commit } from '@resnovas/conditions'
 import type { SmartcloudConfig } from '@resnovas/config'
 import { type Feature, type Finding, type RunResult, runFeatures } from '@resnovas/engine'
-import { GitHub, makeMemoryGitHub } from '@resnovas/integrations.github'
+import { type AccountType, GitHub, makeMemoryGitHub } from '@resnovas/integrations.github'
 import { Effect } from 'effect'
 
 // Fixtures mirror Resnovas/.github test/policy.test.mjs, so each ported case
@@ -38,6 +38,15 @@ export const commit = (message: string, extra: Partial<Commit> = {}): Commit => 
 })
 
 export const roles = { maintainers: ['owner-one'], trustedBots: ['dependabot[bot]'] }
+
+// The accounts GitHub knows, by lower-cased login; any other login is not found.
+export const accounts = new Map<string, AccountType>([
+  ['contrib', 'User'],
+  ['owner-one', 'User'],
+  ['tgtgamer', 'User'],
+  ['resnovas', 'Organization'],
+  ['some-app', 'Bot'],
+])
 
 export interface PullRequest {
   readonly config: SmartcloudConfig
@@ -63,6 +72,7 @@ export const runOn = (feature: Feature, pr: PullRequest): Effect.Effect<RunResul
       private: false,
       defaultBranch: 'main',
     },
+    accounts,
     pulls: new Map([
       [7, { commits: [...pr.commits], files: [], reviews: [], requestedReviewers: [], submittedReviews: [] }],
     ]),

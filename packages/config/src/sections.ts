@@ -114,6 +114,8 @@ export const Disclosure = Schema.Struct({
   ),
   /** AI-assisted pull requests must be opened as drafts. On by default. */
   requireDraft: opt(Schema.Boolean),
+  /** A non-draft AI-assisted pull request must fill in the human-review field, whoever opened it. On by default. */
+  requireReview: opt(Schema.Boolean),
   maintainerLevel: opt(Level),
 }).annotations({ identifier: 'Disclosure' })
 

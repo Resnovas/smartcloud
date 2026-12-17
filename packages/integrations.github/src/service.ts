@@ -241,6 +241,9 @@ export interface GitCommit {
   readonly parents: ReadonlyArray<string>
 }
 
+/** The kind of GitHub account a login belongs to, as GitHub reports it. */
+export type AccountType = 'User' | 'Bot' | 'Organization'
+
 /** Changes to cherry-pick onto another branch, as a pull request. */
 export interface BackportRequest {
   /** The branch to create; an existing one with no open pull request to `base` is reset. */
@@ -376,6 +379,8 @@ export interface GitHubService {
 
   /** Reads a commit's message and parents. */
   readonly getCommit: (sha: string) => Effect.Effect<GitCommit, GitHubError>
+  /** Whether a login is a person, a bot or an organization; `NotFound` when no account has it. */
+  readonly getAccountType: (login: string) => Effect.Effect<AccountType, GitHubError>
   /**
    * Cherry-picks the changes from `from` to `to` onto `base` as one signed-off
    * commit on `branch`, and opens a pull request from it. An open pull

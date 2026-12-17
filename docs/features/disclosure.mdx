@@ -54,14 +54,15 @@ Why use it: reviewers know how a change was made before they read it, and nobody
 
 ## Options
 
-| Key                             | Default             | What it does                                                                                    |
-| ------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------- |
-| `disclosure.fields.level`       | `AI level`          | The label of the level field, as written before the colon.                                      |
-| `disclosure.fields.tools`       | `AI tools`          | The label of the tools field.                                                                   |
-| `disclosure.fields.accountable` | `Accountable human` | The label of the accountable-person field.                                                      |
-| `disclosure.fields.review`      | `Human review`      | The label of the human-review field.                                                            |
-| `disclosure.requireDraft`       | `true`              | AI-assisted pull requests must be opened as drafts (rule `AI-20`). `false` turns that rule off. |
-| `disclosure.maintainerLevel`    | `warning`           | The level for findings on a maintainer's own pull request: `warning` or `error`.                |
+| Key                             | Default             | What it does                                                                                                                                                                 |
+| ------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `disclosure.fields.level`       | `AI level`          | The label of the level field, as written before the colon.                                                                                                                   |
+| `disclosure.fields.tools`       | `AI tools`          | The label of the tools field.                                                                                                                                                |
+| `disclosure.fields.accountable` | `Accountable human` | The label of the accountable-person field.                                                                                                                                   |
+| `disclosure.fields.review`      | `Human review`      | The label of the human-review field.                                                                                                                                         |
+| `disclosure.requireDraft`       | `true`              | AI-assisted pull requests must be opened as drafts (rule `AI-20`). `false` turns that rule off.                                                                              |
+| `disclosure.requireReview`      | `true`              | A non-draft AI-assisted pull request must fill in `Human review` (rule `AI-21`), whoever opened it. `false` stops checking that field; `Accountable human` is still checked. |
+| `disclosure.maintainerLevel`    | `warning`           | The level for findings on a maintainer's own pull request: `warning` or `error`.                                                                                             |
 
 The feature also reads `roles`, `links.policyBase` and `commits.aiIdentities` (to recognise AI tools in commits). It works without the [commits feature](/features/commits) turned on.
 
@@ -130,16 +131,18 @@ The level must be one of `unassisted`, `autocomplete`, `chat`, `agent` or `auton
 
 ### Rules
 
-| Rule    | Finding                                                                                                                                                                                                    |
-| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AI-01` | The level is missing or not one of the levels above. With `unassisted`: `AI tools` lists something other than `none`, or a commit credits an AI tool. With any other level: `AI tools` is empty or `none`. |
-| `AI-02` | The level is not `unassisted`, but no commit has an AI `Co-authored-by` trailer. The commits feature checks each commit's trailer pairing under the same rule.                                             |
-| `AI-20` | An AI-assisted pull request was opened ready for review. Skipped when `requireDraft` is `false`.                                                                                                           |
-| `AI-21` | An AI-assisted pull request is ready for review, but `Accountable human` is not the pull request's author, or `Human review` is empty.                                                                     |
+| Rule    | Finding                                                                                                                                                                                                                 |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AI-01` | The level is missing or not one of the levels above. With `unassisted`: `AI tools` lists something other than `none`, or a commit credits an AI tool. With any other level: `AI tools` is empty or `none`.              |
+| `AI-02` | The level is not `unassisted`, but no commit has an AI `Co-authored-by` trailer. The commits feature checks each commit's trailer pairing under the same rule.                                                          |
+| `AI-20` | An AI-assisted pull request was opened ready for review. Skipped when `requireDraft` is `false`.                                                                                                                        |
+| `AI-21` | An AI-assisted pull request is ready for review, but `Accountable human` is empty or is not a person's GitHub account, or `Human review` is empty. The `Human review` check is skipped when `requireReview` is `false`. |
 
 When the level is missing or unknown, only that one `AI-01` is reported; the other rules wait until the level is fixed.
 
-`AI-20` is checked only on the `opened` event; `AI-21` on every event while the pull request is not a draft. Together they mean AI-assisted work starts as a draft and leaves draft only once the accountable person has reviewed it. `Accountable human` compares with the author's login ignoring case, with or without a leading `@`.
+`AI-20` is checked only on the `opened` event; `AI-21` on every event while the pull request is not a draft. Together they mean AI-assisted work starts as a draft and leaves draft only once the accountable person has reviewed it.
+
+`Accountable human` must be one GitHub login, with or without a leading `@`, ignoring case. smartcloud asks GitHub what kind of account it is and accepts only a user account. A bot (any login ending in `[bot]`), an organization, or a login GitHub does not know is rejected. The accountable person does not have to be the author, so a pull request opened by an agent or app, such as `amp-for-github[bot]`, passes when it names the person who takes responsibility, such as `@jane`.
 
 AI tools in commits are recognised as in the [commits feature](/features/commits#ai-identities), including `commits.aiIdentities`. A commit credits an AI tool when it has an AI `Co-authored-by` or any `Assisted-by` trailer.
 
@@ -163,7 +166,15 @@ The check reads only the description and the commits, so it runs the same on a f
 
 ## In the house preset
 
-The [Resnovas house preset](/presets) sets `requireDraft: true` and `maintainerLevel: warning`, and keeps the default field labels, which match the Resnovas pull request template. A repository may add `fields` (the preset leaves them unset) but cannot turn `requireDraft` off.
+The [Resnovas house preset](/presets) sets `requireDraft: true` and `maintainerLevel: warning`, and keeps the default field labels, which match the Resnovas pull request template. A repository may add `fields` and `requireReview` (the preset leaves them unset) but cannot turn `requireDraft` off. For example, a repository where agents open pull requests can stop checking `Human review`:
+
+```yaml .github/smartcloud.yml
+version: 2
+extends:
+  - Resnovas/.github/smartcloud/house.yml@main
+disclosure:
+  requireReview: false
+```
 
 ## Troubleshooting
 
@@ -180,8 +191,11 @@ The [Resnovas house preset](/presets) sets `requireDraft: true` and `maintainerL
   <Accordion title="AI-assisted pull requests must be opened as drafts">
     Convert the pull request to a draft, finish your review, then mark it ready. The rule only fires when a pull request is opened, so once converted it will not come back.
   </Accordion>
-  <Accordion title="Accountable human must be the pull request author">
-    Put the author's own login in `Accountable human`, for example `@jane`. Someone else cannot be accountable for your pull request.
+  <Accordion title="Accountable human is empty">
+    Put the GitHub login of the person who takes responsibility for the pull request in `Accountable human`, for example `@jane`.
+  </Accordion>
+  <Accordion title="... is not a person's GitHub account">
+    `Accountable human` must be exactly one GitHub user login, such as `@jane`, with nothing else on the line. A bot, an app, an organization or a name that is not a login is rejected. On a pull request opened by an agent or app, name the person who reviewed it, not the bot.
   </Accordion>
   <Accordion title="the disclosure feature needs the pull request's commits, but they were not loaded">
     smartcloud could not read the pull request's commits, so the feature failed rather than pass unchecked. Check the token can read pull requests, then re-run.

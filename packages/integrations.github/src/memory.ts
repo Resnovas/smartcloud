@@ -22,6 +22,7 @@ import {
   type BackportResult,
   type ChangeProposal,
   type CheckRun,
+  type AccountType,
   type Comment,
   type CommitCheck,
   type GitCommit,
@@ -113,6 +114,8 @@ export interface MemoryState {
   proposals: Array<MemoryProposal>
   /** The commits `getCommit` reads, by SHA. */
   gitCommits: Map<string, GitCommit>
+  /** The accounts `getAccountType` knows, by lower-cased login; any other login is `NotFound`. */
+  accounts: Map<string, AccountType>
   /** The branches a backport can target; `main` unless seeded. */
   branches: Set<string>
   /** Branches a backport onto stops without a pull request, and why. */
@@ -171,6 +174,7 @@ const defaults = (): MemoryState => ({
   calls: [],
   proposals: [],
   gitCommits: new Map(),
+  accounts: new Map(),
   branches: new Set(['main']),
   backportOutcomes: new Map(),
   backports: [],
@@ -474,6 +478,13 @@ export const makeMemoryGitHub = (seed: Partial<MemoryState> = {}): { service: Gi
         return commit === undefined
           ? Effect.fail(new NotFound({ operation: 'getCommit', detail: `commit ${sha}` }))
           : Effect.succeed(commit)
+      }),
+    getAccountType: (login) =>
+      Effect.suspend(() => {
+        const type = state.accounts.get(login.toLowerCase())
+        return type === undefined
+          ? Effect.fail(new NotFound({ operation: 'getAccountType', detail: `account ${login}` }))
+          : Effect.succeed(type)
       }),
     backport: (request) =>
       Effect.suspend((): Effect.Effect<BackportResult, GitHubError> => {
